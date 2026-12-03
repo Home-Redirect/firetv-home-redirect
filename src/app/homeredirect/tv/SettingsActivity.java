@@ -1,14 +1,14 @@
 package app.homeredirect.tv;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ComponentName;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.PackageManager;
-import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.StateListDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.PowerManager;
@@ -16,37 +16,69 @@ import android.provider.Settings;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
-import android.widget.Button;
+import android.view.ViewGroup;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.util.List;
+
 /**
- * TV settings and setup screen, built in code (no layout files or libraries).
- * Left column: choices. Right column: setup checklist with fixes for anything missing.
- * Every change is saved immediately.
+ * Settings screen laid out like Apple TV's Settings app: app icon and name on the left,
+ * one list of rows on the right, all on a single screen. Selecting a row changes it (or
+ * explains how to finish a setup step). Every change is saved immediately.
  */
 public class SettingsActivity extends Activity {
 
-    private static final int BG = Color.rgb(18, 20, 28);
-    private static final int ACCENT = Color.rgb(140, 170, 255);
-    private static final int OK = Color.rgb(120, 220, 140);
-    private static final int BAD = Color.rgb(255, 140, 120);
+    private static final int BG_TOP = Color.rgb(44, 44, 50);
+    private static final int BG_BOTTOM = Color.rgb(18, 18, 22);
+    private static final int TEXT = Color.WHITE;
+    private static final int DIM = Color.argb(150, 255, 255, 255);
+    private static final int FOCUS_TEXT = Color.rgb(20, 20, 24);
+    private static final int FOCUS_DIM = Color.rgb(110, 110, 118);
+    private static final int NEEDS = Color.rgb(255, 120, 100);
+    private static final int WORKING = Color.rgb(110, 210, 140);
 
-    private LinearLayout left, right, col;  // col = the column currently being filled
-    private String focusKey;                // keeps the highlight in place after a change
+    private static final Typeface REGULAR = Typeface.create("sans-serif", Typeface.NORMAL);
+    private static final Typeface MEDIUM = Typeface.create("sans-serif-medium", Typeface.NORMAL);
+
+    private LinearLayout list;
+    private String focusKey;
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
-        LinearLayout outer = new LinearLayout(this);
-        outer.setPadding(dp(48), dp(27), dp(48), dp(27));   // TV-safe margins
-        outer.setBackgroundColor(BG);
-        left = column(outer);
-        outer.addView(new View(this), new LinearLayout.LayoutParams(dp(40), 1));
-        right = column(outer);
-        setContentView(outer);
+        LinearLayout screen = new LinearLayout(this);
+        screen.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{BG_TOP, BG_BOTTOM}));
+        screen.setPadding(dp(64), dp(30), dp(64), dp(24));   // TV-safe margins
+
+        // Left: icon and name, centred.
+        LinearLayout side = new LinearLayout(this);
+        side.setOrientation(LinearLayout.VERTICAL);
+        side.setGravity(Gravity.CENTER);
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(R.drawable.icon);
+        icon.setClipToOutline(true);
+        icon.setBackground(round(Color.BLACK, 26));
+        icon.setElevation(dp(10));
+        side.addView(icon, new LinearLayout.LayoutParams(dp(150), dp(150)));
+        TextView name = text(side, getString(R.string.app_name), 24, TEXT, MEDIUM);
+        name.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        nlp.topMargin = dp(22);
+        name.setLayoutParams(nlp);
+        screen.addView(side, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.9f));
+
+        // Right: the list.
+        list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setGravity(Gravity.CENTER_VERTICAL);
+        list.setPadding(dp(40), 0, 0, 0);
+        screen.addView(list, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.1f));
+        setContentView(screen);
     }
 
     @Override
@@ -56,168 +88,182 @@ public class SettingsActivity extends Activity {
     }
 
     private void build() {
-        left.removeAllViews();
-        right.removeAllViews();
+        list.removeAllViews();
         final String target = Prefs.target(this);
         final String pkg = getPackageName();
+        final String svc = pkg + "/" + RedirectService.class.getName();
+        final boolean on = Prefs.enabled(this);
+        final boolean spin = Prefs.spinner(this);
+        PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
 
-        // ---- left: choices
-        col = left;
-        text(getString(R.string.app_name), 26, Color.WHITE).setTypeface(Typeface.DEFAULT_BOLD);
-        text("Sends the Home button to the launcher you choose.", 15, Color.LTGRAY);
+        boolean a11y = accessibilityOn(svc);
+        boolean bg = Settings.canDrawOverlays(this);
+        boolean logs = checkSelfPermission("android.permission.READ_LOGS") == PackageManager.PERMISSION_GRANTED;
+        boolean kept = pm != null && pm.isIgnoringBatteryOptimizations(pkg);
+        String launcher = target == null ? null : Launchers.label(this, target).toString();
 
-        heading("Launcher");
-        boolean any = false;
-        for (ComponentName cn : Launchers.choices(this)) {
-            any = true;
-            final String p = cn.getPackageName();
-            button((p.equals(target) ? "✓  " : "     ") + Launchers.label(this, p), "launcher:" + p,
-                    new Runnable() { public void run() { Prefs.get(SettingsActivity.this).edit()
-                            .putString(Prefs.KEY_TARGET, p).apply(); } });
-        }
-        if (!any) text("No other launchers are installed. Install one (for example Monet, "
-                + "Projectivy or FLauncher), then come back here.", 15, Color.LTGRAY);
-
-        heading("Options");
-        toggle("Redirect Home button", Prefs.KEY_ENABLED, Prefs.enabled(this));
-        toggle("Loading spinner while switching", Prefs.KEY_SPINNER, Prefs.spinner(this));
-
-        col.addView(new View(this), new LinearLayout.LayoutParams(1, dp(16)));
-        button("Done", "done", new Runnable() { public void run() {
-            Toast.makeText(SettingsActivity.this, "Saved", Toast.LENGTH_SHORT).show();
-            finish();
+        row("launcher", "Launcher", launcher == null ? "Choose" : launcher, launcher == null,
+                new Runnable() { public void run() { chooseLauncher(target); } });
+        row("enabled", "Redirect Home button", on ? "On" : "Off", false, new Runnable() { public void run() {
+            Prefs.get(SettingsActivity.this).edit().putBoolean(Prefs.KEY_ENABLED, !on).apply();
+            build();
+        }});
+        row("spinner", "Loading spinner", spin ? "On" : "Off", false, new Runnable() { public void run() {
+            Prefs.get(SettingsActivity.this).edit().putBoolean(Prefs.KEY_SPINNER, !spin).apply();
+            build();
         }});
 
-        // ---- right: setup checklist
-        col = right;
-        heading("Setup");
-        String svc = pkg + "/" + RedirectService.class.getName();
-        PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
-        check(target != null, "Launcher chosen", null, null);
-        check(accessibilityOn(svc), "Redirect service switched on",
+        header("Setup");
+        setup("Redirect service", a11y,
                 "adb shell settings put secure enabled_accessibility_services " + svc
                         + "\nadb shell settings put secure accessibility_enabled 1", null);
-        check(Settings.canDrawOverlays(this), "Allowed to open your launcher in the background",
-                "adb shell appops set " + pkg + " SYSTEM_ALERT_WINDOW allow",
+        setup("Open in background", bg, "adb shell appops set " + pkg + " SYSTEM_ALERT_WINDOW allow",
                 new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + pkg)));
-        check(checkSelfPermission("android.permission.READ_LOGS") == PackageManager.PERMISSION_GRANTED,
-                "Fast Home detection (recommended)",
-                "adb shell pm grant " + pkg + " android.permission.READ_LOGS\nadb shell am force-stop " + pkg,
-                null);
-        check(pm != null && pm.isIgnoringBatteryOptimizations(pkg),
-                "Kept running (Fire OS won't close it to save power)",
-                "adb shell dumpsys deviceidle whitelist +" + pkg,
+        setup("Fast Home detection", logs,
+                "adb shell pm grant " + pkg + " android.permission.READ_LOGS\nadb shell am force-stop " + pkg, null);
+        setup("Keep running", kept, "adb shell dumpsys deviceidle whitelist +" + pkg,
                 new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + pkg)));
+
+        list.addView(new View(this), new LinearLayout.LayoutParams(1, dp(14)));
+        row("done", "Done", "", false, new Runnable() { public void run() {
+            Toast.makeText(SettingsActivity.this, "Settings saved", Toast.LENGTH_SHORT).show();
+            finish();
+        }});
     }
 
     private boolean accessibilityOn(String svc) {
-        String on = Settings.Secure.getString(getContentResolver(),
-                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+        String on = Settings.Secure.getString(getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
         return on != null && (on.contains(svc) || on.contains(getPackageName() + "/.RedirectService"));
     }
 
-    // ------------------------------------------------------------------ building blocks
+    // ================================================================== actions
 
-    private void toggle(String label, final String key, final boolean on) {
-        button(label + ": " + (on ? "On" : "Off"), key, new Runnable() { public void run() {
-            Prefs.get(SettingsActivity.this).edit().putBoolean(key, !on).apply();
+    private void chooseLauncher(String current) {
+        final List<ComponentName> choices = Launchers.choices(this);
+        if (choices.isEmpty()) {
+            alert("No launchers installed",
+                    "Install a launcher such as Monet, Projectivy or FLauncher, then come back here.", null);
+            return;
+        }
+        String[] names = new String[choices.size()];
+        int checked = -1;
+        for (int i = 0; i < names.length; i++) {
+            String p = choices.get(i).getPackageName();
+            names[i] = Launchers.label(this, p).toString();
+            if (p.equals(current)) checked = i;
+        }
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Launcher")
+                .setSingleChoiceItems(names, checked, new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int which) {
+                        Prefs.get(SettingsActivity.this).edit()
+                                .putString(Prefs.KEY_TARGET, choices.get(which).getPackageName()).apply();
+                        d.dismiss();
+                        build();
+                    }
+                })
+                .show();
+    }
+
+    private void alert(String title, String message, final Intent fix) {
+        AlertDialog.Builder b = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(title).setMessage(message).setNegativeButton("Close", null);
+        if (fix != null) b.setPositiveButton("Fix", new DialogInterface.OnClickListener() {
+            @Override public void onClick(DialogInterface d, int w) {
+                try {
+                    startActivity(fix);
+                } catch (Exception e) {
+                    Toast.makeText(SettingsActivity.this,
+                            "Fire TV doesn't allow this here. Use the command instead.", Toast.LENGTH_LONG).show();
+                }
+            }
+        });
+        b.show();
+    }
+
+    // ================================================================== rows
+
+    private void header(String s) {
+        TextView t = text(list, s, 14, DIM, MEDIUM);
+        t.setPadding(dp(18), dp(18), 0, dp(6));
+    }
+
+    /**
+     * A setup step. Done: a plain, unselectable line with a green tick, so it reads as a
+     * confirmation rather than a setting. Not done: a selectable row that explains the fix.
+     */
+    private void setup(final String label, boolean ok, final String adb, final Intent fix) {
+        if (ok) {
+            LinearLayout r = new LinearLayout(this);
+            r.setGravity(Gravity.CENTER_VERTICAL);
+            r.setPadding(dp(18), 0, dp(18), 0);
+            TextView l = text(r, label, 16, DIM, REGULAR);
+            l.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            text(r, "\u2713", 18, WORKING, MEDIUM);
+            list.addView(r, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(34)));
+            return;
+        }
+        row("setup:" + label, label, "Set up", true, new Runnable() { public void run() {
+            boolean canFix = fix != null && fix.resolveActivity(getPackageManager()) != null;
+            alert(label, (canFix ? "Select Fix, or run this from a computer:\n\n"
+                    : "Run this from a computer:\n\n") + adb, canFix ? fix : null);
         }});
     }
 
     /**
-     * One checklist line. If it's not done: a Fix button when Fire OS has a screen for it,
-     * and the ADB command (Fire OS often leaves those screens out).
+     * One Apple TV-style row: label on the left, value on the right. Highlighted, it becomes a
+     * white rounded bar with dark text and a soft shadow, without changing size.
      */
-    private void check(boolean ok, String label, String adb, final Intent fix) {
-        if (ok) {
-            text("✓  " + label, 16, OK);
-            return;
-        }
-        if (fix != null && fix.resolveActivity(getPackageManager()) != null) {
-            button("✗  " + label + "  →  Fix", "fix:" + label, new Runnable() { public void run() {
-                try {
-                    startActivity(fix);
-                } catch (Exception e) {
-                    Toast.makeText(SettingsActivity.this, "Fire OS doesn't allow this here. "
-                            + "Use the ADB command below.", Toast.LENGTH_LONG).show();
-                }
-            }});
-        } else {
-            text("✗  " + label, 16, BAD);
-        }
-        if (adb != null) {
-            TextView t = text(adb, 12, Color.LTGRAY);
-            t.setTypeface(Typeface.MONOSPACE);
-            t.setPadding(dp(28), 0, 0, dp(8));
-        }
-    }
-
-    /** A focusable bar. Its action runs, then the screen redraws with the highlight kept. */
-    private void button(String label, final String key, final Runnable action) {
-        Button b = new Button(this);
-        b.setText(label);
-        b.setAllCaps(false);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        b.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        b.setPadding(dp(18), dp(10), dp(18), dp(10));
-        b.setMinHeight(0);
-        b.setMinimumHeight(0);
-        b.setStateListAnimator(null);
-        // Highlighted: bright bar, dark text, blue outline. Otherwise: dim bar, light text.
-        StateListDrawable bg = new StateListDrawable();
-        bg.addState(new int[]{android.R.attr.state_focused}, pill(Color.WHITE, true));
-        bg.addState(new int[]{android.R.attr.state_pressed}, pill(Color.WHITE, true));
-        bg.addState(new int[]{}, pill(Color.rgb(36, 40, 54), false));
-        b.setBackground(bg);
-        b.setTextColor(new ColorStateList(new int[][]{{android.R.attr.state_focused}, {}},
-                new int[]{Color.rgb(16, 18, 26), Color.rgb(225, 228, 238)}));
-        b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+    private void row(final String key, String label, String value, boolean attention, final Runnable action) {
+        LinearLayout r = new LinearLayout(this);
+        r.setBaselineAligned(false);   // centre label and value instead of lining up baselines
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(dp(18), 0, dp(18), 0);
+        r.setFocusable(true);
+        r.setClickable(true);
+        final TextView l = text(r, label, 17, TEXT, REGULAR);
+        l.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        final int valueColour = attention ? NEEDS : DIM;
+        final TextView v = text(r, value, 16, valueColour, REGULAR);
+        final GradientDrawable lit = round(Color.WHITE, 10);
+        r.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+            @Override public void onFocusChange(View view, boolean has) {
+                view.setBackground(has ? lit : null);
+                view.setElevation(has ? dp(8) : 0);
+                l.setTextColor(has ? FOCUS_TEXT : TEXT);
+                l.setTypeface(has ? MEDIUM : REGULAR);
+                v.setTextColor(has && valueColour == DIM ? FOCUS_DIM : valueColour);
+            }
+        });
+        r.setOnClickListener(new View.OnClickListener() { public void onClick(View view) {
             focusKey = key;
-            action.run();
-            if (!isFinishing()) build();
+            if (action != null) action.run();
         }});
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(8);
-        col.addView(b, lp);
-        // Start on the first launcher; afterwards stay on whatever was last pressed.
-        if (focusKey == null && col == left && key.startsWith("launcher:")) focusKey = key;
-        if (key.equals(focusKey)) b.requestFocus();
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
+        lp.topMargin = dp(3);
+        list.addView(r, lp);
+        if (focusKey == null) focusKey = key;        // start on the first row
+        if (key.equals(focusKey)) r.requestFocus();
     }
 
-    private GradientDrawable pill(int color, boolean outline) {
-        GradientDrawable d = new GradientDrawable();
-        d.setColor(color);
-        d.setCornerRadius(dp(12));
-        if (outline) d.setStroke(dp(3), ACCENT);
-        return d;
-    }
+    // ================================================================== helpers
 
-    private TextView text(String s, int sp, int color) {
+    private TextView text(ViewGroup parent, String s, int sp, int color, Typeface tf) {
         TextView t = new TextView(this);
         t.setText(s);
         t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
         t.setTextColor(color);
-        t.setPadding(0, dp(4), 0, dp(4));
-        col.addView(t);
+        t.setTypeface(tf);
+        t.setIncludeFontPadding(false);
+        parent.addView(t);
         return t;
     }
 
-    private void heading(String s) {
-        TextView t = text(s, 18, ACCENT);
-        t.setTypeface(Typeface.DEFAULT_BOLD);
-        t.setPadding(0, dp(18), 0, dp(6));
-    }
-
-    private LinearLayout column(LinearLayout parent) {
-        ScrollView sv = new ScrollView(this);
-        sv.setClipToPadding(false);
-        sv.setPadding(dp(6), dp(6), dp(6), dp(6));   // room for the highlight outline
-        LinearLayout c = new LinearLayout(this);
-        c.setOrientation(LinearLayout.VERTICAL);
-        sv.addView(c);
-        parent.addView(sv, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f));
-        return c;
+    private GradientDrawable round(int colour, int radiusDp) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(colour);
+        d.setCornerRadius(dp(radiusDp));
+        return d;
     }
 
     private int dp(int v) {
