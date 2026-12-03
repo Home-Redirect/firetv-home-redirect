@@ -2,7 +2,6 @@ package app.homeredirect.tv;
 
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.content.ComponentName;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -139,7 +138,7 @@ public class SettingsActivity extends Activity {
     // ================================================================== actions
 
     private void chooseLauncher(String current) {
-        final List<ComponentName> choices = Launchers.choices(this);
+        final List<String> choices = Launchers.choices(this);
         if (choices.isEmpty()) {
             alert("No launchers installed",
                     "Install a launcher such as Monet, Projectivy or FLauncher, then come back here.", null);
@@ -148,7 +147,7 @@ public class SettingsActivity extends Activity {
         String[] names = new String[choices.size()];
         int checked = -1;
         for (int i = 0; i < names.length; i++) {
-            String p = choices.get(i).getPackageName();
+            String p = choices.get(i);
             names[i] = Launchers.label(this, p).toString();
             if (p.equals(current)) checked = i;
         }
@@ -157,7 +156,7 @@ public class SettingsActivity extends Activity {
                 .setSingleChoiceItems(names, checked, new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int which) {
                         Prefs.get(SettingsActivity.this).edit()
-                                .putString(Prefs.KEY_TARGET, choices.get(which).getPackageName()).apply();
+                                .putString(Prefs.KEY_TARGET, choices.get(which)).apply();
                         d.dismiss();
                         build();
                     }
