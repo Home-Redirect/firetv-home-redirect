@@ -1,6 +1,7 @@
 package app.homeredirect.tv;
 
 import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.AccessibilityServiceInfo;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
@@ -16,6 +17,7 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
@@ -47,6 +49,9 @@ import java.util.regex.Pattern;
  *     makes Fire OS stall for ~0.5 s), then keep checking until the launcher is really in
  *     front, re-opening it if the built-in home pops back on top.
  *  4. Take the cover away shortly after the launcher is confirmed in front.
+ *
+ * While the cover is up, remote presses are ignored, so pressing OK on the black screen
+ * can't open whatever was selected on the hidden built-in home screen.
  *
  * Only the built-in launcher's exact home activity triggers a redirect, so its other
  * screens (Fire OS Settings lives inside the Amazon launcher) are left alone.
@@ -92,6 +97,7 @@ public class RedirectService extends AccessibilityService
     private FrameLayout cover;
     private ProgressBar spinner;
     private boolean coverShown;
+    private int keysIgnored;                        // remote presses swallowed under the cover
 
     // system log watcher
     private volatile boolean logRunning;
@@ -333,6 +339,8 @@ public class RedirectService extends AccessibilityService
     }};
 
     private void finishRedirect() {
+        if (keysIgnored > 0) Log.i(TAG, "ignored " + keysIgnored + " remote presses under the cover");
+        keysIgnored = 0;
         redirecting = false;
         main.removeCallbacks(finishLater);
         main.removeCallbacks(poll);
@@ -368,6 +376,7 @@ public class RedirectService extends AccessibilityService
             lp.windowAnimations = 0;
             wm.addView(cover, lp);
             coverShown = true;
+            filterKeys(true);
             if (Prefs.spinner(this)) main.postDelayed(showSpinner, SPINNER_DELAY);
         } catch (Exception ex) {
             Log.w(TAG, "could not show cover", ex);
@@ -384,11 +393,49 @@ public class RedirectService extends AccessibilityService
     private void removeCover() {
         main.removeCallbacks(showSpinner);
         if (!coverShown) return;
+        filterKeys(false);
         try {
             wm.removeViewImmediate(cover);
         } catch (Exception ignored) {
         }
         coverShown = false;
+    }
+
+    // ------------------------------------------------------------------ remote presses
+
+    /**
+     * Ask for remote presses only while the cover is up, so the rest of the time key presses
+     * go straight to apps without passing through this service.
+     */
+    private void filterKeys(boolean on) {
+        try {
+            AccessibilityServiceInfo info = getServiceInfo();
+            if (info == null) return;
+            int flags = on ? info.flags | AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
+                    : info.flags & ~AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS;
+            if (flags == info.flags) return;
+            info.flags = flags;
+            setServiceInfo(info);
+        } catch (Exception ignored) {
+        }
+    }
+
+    @Override
+    protected boolean onKeyEvent(KeyEvent e) {
+        if (!coverShown) return false;
+        switch (e.getKeyCode()) {
+            case KeyEvent.KEYCODE_HOME:            // let the system handle these as normal
+            case KeyEvent.KEYCODE_VOLUME_UP:
+            case KeyEvent.KEYCODE_VOLUME_DOWN:
+            case KeyEvent.KEYCODE_VOLUME_MUTE:
+            case KeyEvent.KEYCODE_POWER:
+            case KeyEvent.KEYCODE_SLEEP:
+            case KeyEvent.KEYCODE_WAKEUP:
+                return false;
+            default:
+                if (e.getAction() == KeyEvent.ACTION_DOWN) keysIgnored++;
+                return true;                       // swallow: the screen is covered
+        }
     }
 
     // ------------------------------------------------------------------ helpers

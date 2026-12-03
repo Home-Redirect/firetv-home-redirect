@@ -10,6 +10,7 @@ Fire OS ignores the "default home app" setting, so a third-party launcher normal
 - Fast: with log access granted (see setup), it reacts the instant Home is pressed, before Amazon's home screen is drawn.
 - Leaves Fire TV Settings alone. Settings lives inside Amazon's launcher, but only Amazon's actual home screen triggers a redirect.
 - Handles slow-closing apps (video players, YouTube clients) without flashing the app you just left.
+- Ignores remote presses during the black screen, so pressing OK can't open something on the hidden Amazon home.
 - Covers Back-to-home and waking from sleep, not just the Home button.
 - Repairs itself: once Auto-repair is set up, opening the app switches the redirect back on if Android turned it off.
 - Small (under 40 KB), no internet access, no tracking, no extra libraries.
