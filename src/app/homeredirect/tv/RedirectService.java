@@ -1,0 +1,425 @@
+package app.homeredirect.tv;
+
+import android.accessibilityservice.AccessibilityService;
+import android.content.BroadcastReceiver;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.IntentFilter;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.graphics.PixelFormat;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.util.Log;
+import android.view.Gravity;
+import android.view.View;
+import android.view.WindowManager;
+import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
+import android.widget.FrameLayout;
+import android.widget.ProgressBar;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Sends the Home button to the launcher the user picked.
+ *
+ * How a redirect works:
+ *  1. Detect that the built-in home screen is coming up. Two sources:
+ *     - the system log (needs READ_LOGS): Fire OS logs "START ... category.HOME ..." the
+ *       instant Home is pressed, often a second before anything is drawn;
+ *     - accessibility window events: the built-in home activity appearing (also catches
+ *       Back to home and waking from sleep).
+ *  2. Put a black cover over the screen straight away.
+ *  3. Open the chosen launcher once the built-in home has settled (opening it any earlier
+ *     makes Fire OS stall for ~0.5 s), then keep checking until the launcher is really in
+ *     front, re-opening it if the built-in home pops back on top.
+ *  4. Take the cover away shortly after the launcher is confirmed in front.
+ *
+ * Only the built-in launcher's exact home activity triggers a redirect, so its other
+ * screens (Fire OS Settings lives inside the Amazon launcher) are left alone.
+ */
+public class RedirectService extends AccessibilityService
+        implements SharedPreferences.OnSharedPreferenceChangeListener {
+
+    static final String TAG = "HomeRedirect";
+
+    // Timings (ms). Tuned on a Fire TV Stick 4K Max (2nd gen).
+    private static final long FALLBACK_OPEN = 900;     // open the launcher even if no settle event
+    private static final long POLL = 300;              // how often to check while redirecting
+    private static final long STALE = 150;             // ignore "launcher in front" reports this soon
+    private static final long RELAUNCH_GAP = 350;      // minimum gap between re-opens
+    private static final long HOLD_AFTER_ARRIVAL = 450;// let Fire OS finish its fade first
+    private static final long COVER_LIMIT = 3500;      // the cover never stays longer than this
+    private static final long SPINNER_DELAY = 250;     // no spinner flicker on quick switches
+
+    private static final Pattern START_LINE =
+            Pattern.compile("START u\\d+ \\{.*category\\.HOME.*cmp=([\\w.]+)/.*from uid (\\d+)");
+    // Some apps open the built-in home on purpose, e.g. a launcher's "System settings" button
+    // goes Settings -> Amazon home -> Amazon settings. Don't redirect for this long after that.
+    private static final long APP_HANDOFF = 2500;
+    // Without the system log we can't tell who opened the home screen, so wait this long to
+    // see whether it's about to move on to another screen (like Settings) before redirecting.
+    private static final long SETTLE_NO_LOG = 150;
+
+    private final Handler main = new Handler(Looper.getMainLooper());
+
+    private String target;                          // chosen launcher package
+    private boolean usable;                         // launcher chosen, installed, redirect switched on
+    private Map<String, Set<String>> stockHomes = Collections.emptyMap();
+
+    // redirect state (main thread only)
+    private boolean redirecting;
+    private long redirectStart, lastOpen;
+    private boolean targetArrived;
+    private String lastStockActivity = "";          // last built-in launcher screen we saw
+    private long appHandoffUntil;                   // built-in home was opened by an app
+
+    // cover
+    private WindowManager wm;
+    private FrameLayout cover;
+    private ProgressBar spinner;
+    private boolean coverShown;
+
+    // system log watcher
+    private volatile boolean logRunning;
+    private volatile Process logProcess;
+
+    // ------------------------------------------------------------------ lifecycle
+
+    @Override
+    protected void onServiceConnected() {
+        wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+        Prefs.get(this).registerOnSharedPreferenceChangeListener(this);
+        IntentFilter f = new IntentFilter();
+        f.addAction(Intent.ACTION_PACKAGE_ADDED);
+        f.addAction(Intent.ACTION_PACKAGE_REMOVED);
+        f.addAction(Intent.ACTION_PACKAGE_REPLACED);
+        f.addDataScheme("package");
+        registerReceiver(packagesChanged, f);
+        reload();
+        startLogWatcher();
+        Log.i(TAG, "running; launcher=" + target + " built-in homes=" + stockHomes.keySet()
+                + " systemLog=" + logRunning);
+    }
+
+    @Override
+    public void onDestroy() {
+        Prefs.get(this).unregisterOnSharedPreferenceChangeListener(this);
+        try { unregisterReceiver(packagesChanged); } catch (Exception ignored) { }
+        stopLogWatcher();
+        main.removeCallbacksAndMessages(null);
+        removeCover();
+        super.onDestroy();
+    }
+
+    @Override
+    public void onInterrupt() {
+        finishRedirect();
+    }
+
+    @Override
+    public void onSharedPreferenceChanged(SharedPreferences p, String key) {
+        reload();
+    }
+
+    private void reload() {
+        target = Prefs.target(this);
+        stockHomes = Launchers.stockHomes(this, target);
+        usable = target != null && Prefs.enabled(this) && Launchers.openIntent(this, target) != null;
+    }
+
+    // Re-check when apps are installed/removed (e.g. the launcher is updated).
+    private final BroadcastReceiver packagesChanged = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) { reload(); }
+    };
+
+    // ------------------------------------------------------------------ detection: window events
+
+    @Override
+    public void onAccessibilityEvent(AccessibilityEvent e) {
+        if (e == null || !usable) return;
+        int type = e.getEventType();
+        if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                && type != AccessibilityEvent.TYPE_WINDOWS_CHANGED) return;
+
+        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            String pkg = str(e.getPackageName());
+            String cls = str(e.getClassName());
+            if (pkg == null) return;
+
+            if (pkg.equals(target)) {
+                if (redirecting && e.getEventTime() >= lastOpen && lastOpen > 0) onTargetArrived();
+                return;
+            }
+            Set<String> homes = stockHomes.get(pkg);
+            if (homes == null) return;                  // some other app: nothing to do
+
+            if (homes.contains(cls)) {
+                lastStockActivity = cls;
+                if (SystemClock.uptimeMillis() < appHandoffUntil) return;   // opened by an app
+                // The built-in home screen itself is now in front.
+                if (!redirecting) beginRedirect("built-in home appeared");
+                main.removeCallbacks(fallbackOpen);
+                if (logRunning) {
+                    openTarget("built-in home settled");
+                } else {
+                    main.postDelayed(fallbackOpen, SETTLE_NO_LOG);
+                }
+            } else if (isActivity(pkg, cls)) {
+                // Another screen of the built-in launcher (e.g. Fire OS Settings): leave it.
+                lastStockActivity = cls;
+                if (redirecting) finishRedirect();
+            }
+            return;
+        }
+
+        // Window list changed (no class name). Only useful as an early hint when the user
+        // returns to the built-in home screen (e.g. with Back) and we're not redirecting yet.
+        if (!redirecting && SystemClock.uptimeMillis() >= appHandoffUntil) {
+            String top = topAppPackage();
+            Set<String> homes = top == null ? null : stockHomes.get(top);
+            if (homes != null && homes.contains(lastStockActivity)) {
+                beginRedirect("back on built-in home");
+                main.removeCallbacks(fallbackOpen);
+                main.postDelayed(fallbackOpen, 150);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ detection: system log
+
+    private void startLogWatcher() {
+        if (logRunning) return;
+        if (checkSelfPermission("android.permission.READ_LOGS") != PackageManager.PERMISSION_GRANTED) {
+            Log.i(TAG, "READ_LOGS not granted: using window events only (slower)");
+            return;
+        }
+        logRunning = true;
+        Thread t = new Thread(new Runnable() { @Override public void run() {
+            while (logRunning) {
+                long started = SystemClock.elapsedRealtime();
+                try {
+                    logProcess = Runtime.getRuntime().exec(new String[]{
+                            "logcat", "-b", "system", "-b", "main", "-v", "brief", "-T", "1",
+                            "ActivityTaskManager:I", "ActivityManager:I", "*:S"});
+                    BufferedReader r = new BufferedReader(new InputStreamReader(logProcess.getInputStream()));
+                    String line;
+                    while (logRunning && (line = r.readLine()) != null) {
+                        if (SystemClock.elapsedRealtime() - started < 800) continue; // old backlog
+                        Matcher m = START_LINE.matcher(line);
+                        if (!m.find()) continue;
+                        final String pkg = m.group(1);
+                        final int uid = Integer.parseInt(m.group(2));
+                        main.post(new Runnable() { @Override public void run() { onHomeStarting(pkg, uid); } });
+                    }
+                } catch (Exception ex) {
+                    Log.w(TAG, "log watcher stopped", ex);
+                } finally {
+                    Process p = logProcess;
+                    if (p != null) p.destroy();
+                }
+                if (logRunning) SystemClock.sleep(2000);
+            }
+        }}, "HomeRedirectLog");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private void stopLogWatcher() {
+        logRunning = false;
+        Process p = logProcess;
+        if (p != null) p.destroy();
+    }
+
+    /** Fire OS is opening a home screen. uid 0/1000 = the system (Home pressed). */
+    private void onHomeStarting(String pkg, int uid) {
+        if (!usable || !stockHomes.containsKey(pkg)) return;   // ignores our own launches
+        if (uid != 0 && uid != 1000) {
+            // An app opened it deliberately (e.g. on its way to Fire TV Settings): leave it.
+            appHandoffUntil = SystemClock.uptimeMillis() + APP_HANDOFF;
+            Log.i(TAG, "built-in home opened by an app (uid " + uid + "), not redirecting");
+            if (redirecting) finishRedirect();
+            return;
+        }
+        appHandoffUntil = 0;
+        beginRedirect("Home pressed");
+        // Don't open the launcher yet: wait for the built-in home to settle (window event),
+        // or open it anyway after a short wait.
+        main.removeCallbacks(fallbackOpen);
+        main.postDelayed(fallbackOpen, FALLBACK_OPEN);
+    }
+
+    // ------------------------------------------------------------------ the redirect
+
+    private void beginRedirect(String why) {
+        if (!redirecting) {
+            redirecting = true;
+            targetArrived = false;
+            redirectStart = SystemClock.uptimeMillis();
+            lastOpen = 0;
+            Log.i(TAG, "redirect: " + why);
+        }
+        showCover();
+        main.removeCallbacks(poll);
+        main.postDelayed(poll, POLL);
+        main.removeCallbacks(coverLimit);
+        main.postDelayed(coverLimit, COVER_LIMIT);
+    }
+
+    private final Runnable fallbackOpen = new Runnable() { @Override public void run() {
+        if (redirecting && !targetArrived) openTarget("fallback");
+    }};
+
+    private void openTarget(String why) {
+        long now = SystemClock.uptimeMillis();
+        if (lastOpen > 0 && now - lastOpen < RELAUNCH_GAP) return;
+        Intent i = Launchers.openIntent(this, target);
+        if (i == null) return;
+        try {
+            startActivity(i);
+            lastOpen = now;
+            Log.i(TAG, "opening launcher (" + why + ")");
+        } catch (Exception ex) {
+            Log.w(TAG, "could not open launcher", ex);
+            finishRedirect();
+        }
+    }
+
+    /** Checks every POLL ms while redirecting. */
+    private final Runnable poll = new Runnable() {
+        @Override
+        public void run() {
+            if (!redirecting) return;
+            String top = topAppPackage();
+            long sinceOpen = SystemClock.uptimeMillis() - lastOpen;
+            if (target.equals(top) && lastOpen > 0 && sinceOpen >= STALE) {
+                onTargetArrived();
+                return;
+            }
+            if (top != null && stockHomes.containsKey(top) && lastOpen > 0) {
+                openTarget("built-in home still in front");
+            }
+            main.postDelayed(this, POLL);
+        }
+    };
+
+    private void onTargetArrived() {
+        if (!redirecting || targetArrived) return;
+        targetArrived = true;
+        Log.i(TAG, "launcher in front " + (SystemClock.uptimeMillis() - redirectStart) + " ms after Home");
+        main.removeCallbacks(poll);
+        main.removeCallbacks(fallbackOpen);
+        main.postDelayed(new Runnable() { @Override public void run() { finishRedirect(); } },
+                HOLD_AFTER_ARRIVAL);
+    }
+
+    private final Runnable coverLimit = new Runnable() { @Override public void run() {
+        if (redirecting) Log.i(TAG, "cover time limit reached");
+        finishRedirect();
+    }};
+
+    private void finishRedirect() {
+        redirecting = false;
+        main.removeCallbacks(poll);
+        main.removeCallbacks(fallbackOpen);
+        main.removeCallbacks(coverLimit);
+        removeCover();
+    }
+
+    // ------------------------------------------------------------------ cover
+
+    private void showCover() {
+        if (coverShown || wm == null) return;
+        try {
+            if (cover == null) {
+                cover = new FrameLayout(this);
+                cover.setBackgroundColor(Color.BLACK);
+                spinner = new ProgressBar(this);
+                spinner.setIndeterminate(true);
+                spinner.setIndeterminateTintList(ColorStateList.valueOf(Color.argb(220, 255, 255, 255)));
+                int size = (int) (56 * getResources().getDisplayMetrics().density);
+                cover.addView(spinner, new FrameLayout.LayoutParams(size, size, Gravity.CENTER));
+            }
+            spinner.animate().cancel();
+            spinner.setVisibility(View.INVISIBLE);
+            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                    PixelFormat.OPAQUE);
+            lp.windowAnimations = 0;
+            wm.addView(cover, lp);
+            coverShown = true;
+            if (Prefs.spinner(this)) main.postDelayed(showSpinner, SPINNER_DELAY);
+        } catch (Exception ex) {
+            Log.w(TAG, "could not show cover", ex);
+        }
+    }
+
+    private final Runnable showSpinner = new Runnable() { @Override public void run() {
+        if (!coverShown) return;
+        spinner.setAlpha(0f);
+        spinner.setVisibility(View.VISIBLE);
+        spinner.animate().alpha(1f).setDuration(200).start();
+    }};
+
+    private void removeCover() {
+        main.removeCallbacks(showSpinner);
+        if (!coverShown) return;
+        try {
+            wm.removeViewImmediate(cover);
+        } catch (Exception ignored) {
+        }
+        coverShown = false;
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    /** Package of the top-most app window (updates sooner than input focus does). */
+    private String topAppPackage() {
+        try {
+            List<AccessibilityWindowInfo> wins = getWindows();
+            for (AccessibilityWindowInfo w : wins) {
+                if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+                AccessibilityNodeInfo root = w.getRoot();
+                if (root != null && root.getPackageName() != null) return root.getPackageName().toString();
+                break;
+            }
+            AccessibilityNodeInfo root = getRootInActiveWindow();
+            if (root != null && root.getPackageName() != null) return root.getPackageName().toString();
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    /** True if cls is a real activity of pkg (not a dialog, popup or view class). */
+    private boolean isActivity(String pkg, String cls) {
+        if (cls == null) return false;
+        try {
+            getPackageManager().getActivityInfo(new ComponentName(pkg, cls), 0);
+            return true;
+        } catch (PackageManager.NameNotFoundException e) {
+            return false;
+        }
+    }
+
+    private static String str(CharSequence s) {
+        return s == null ? null : s.toString();
+    }
+}

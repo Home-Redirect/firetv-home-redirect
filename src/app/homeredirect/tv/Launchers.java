@@ -1,0 +1,90 @@
+package app.homeredirect.tv;
+
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/** Everything to do with finding home-screen apps and opening the chosen one. */
+final class Launchers {
+    private Launchers() {}
+
+    /** Every app that registers itself as a home screen (package -> its home activity class). */
+    static Map<String, Set<String>> homeActivities(Context c) {
+        Map<String, Set<String>> out = new HashMap<>();
+        Intent home = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME);
+        for (ResolveInfo ri : c.getPackageManager().queryIntentActivities(home, 0)) {
+            if (ri.activityInfo == null) continue;
+            String pkg = ri.activityInfo.packageName;
+            Set<String> s = out.get(pkg);
+            if (s == null) { s = new HashSet<>(); out.put(pkg, s); }
+            s.add(ri.activityInfo.name);
+        }
+        return out;
+    }
+
+    /**
+     * The built-in home screen(s) to redirect away from: every home app except the chosen
+     * launcher, this app, and system Settings (Fire OS's Settings also registers as a home).
+     */
+    static Map<String, Set<String>> stockHomes(Context c, String target) {
+        Map<String, Set<String>> all = homeActivities(c);
+        Map<String, Set<String>> out = new HashMap<>();
+        for (Map.Entry<String, Set<String>> e : all.entrySet()) {
+            String pkg = e.getKey();
+            if (pkg.equals(target) || pkg.equals(c.getPackageName())) continue;
+            if (pkg.toLowerCase().contains("setting")) continue;
+            out.put(pkg, e.getValue());
+        }
+        return out;
+    }
+
+    /** Apps the user can pick as their launcher: any non-stock home app, plus any TV app. */
+    static List<ComponentName> choices(Context c) {
+        List<ComponentName> out = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (Map.Entry<String, Set<String>> e : homeActivities(c).entrySet()) {
+            String pkg = e.getKey();
+            if (pkg.equals(c.getPackageName()) || pkg.toLowerCase().contains("setting")) continue;
+            if (pkg.startsWith("com.amazon.") || pkg.startsWith("com.google.android.")) continue;
+            if (seen.add(pkg)) out.add(new ComponentName(pkg, e.getValue().iterator().next()));
+        }
+        return out;
+    }
+
+    static CharSequence label(Context c, String pkg) {
+        try {
+            PackageManager pm = c.getPackageManager();
+            return pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0));
+        } catch (Exception e) {
+            return pkg;
+        }
+    }
+
+    /** How to open the chosen launcher: its home screen if it has one, else its normal entry. */
+    static Intent openIntent(Context c, String pkg) {
+        if (pkg == null) return null;
+        PackageManager pm = c.getPackageManager();
+        Intent home = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).setPackage(pkg);
+        ResolveInfo ri = pm.resolveActivity(home, 0);
+        Intent i;
+        if (ri != null && ri.activityInfo != null) {
+            i = home.setClassName(pkg, ri.activityInfo.name);
+        } else {
+            i = pm.getLeanbackLaunchIntentForPackage(pkg);
+            if (i == null) i = pm.getLaunchIntentForPackage(pkg);
+        }
+        if (i == null) return null;
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP
+                | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NO_ANIMATION);
+        return i;
+    }
+}
