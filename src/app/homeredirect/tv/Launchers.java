@@ -1,6 +1,5 @@
 package app.homeredirect.tv;
 
-import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -47,15 +46,13 @@ final class Launchers {
         return out;
     }
 
-    /** Apps the user can pick as their launcher: any non-stock home app, plus any TV app. */
-    static List<ComponentName> choices(Context c) {
-        List<ComponentName> out = new ArrayList<>();
-        Set<String> seen = new HashSet<>();
-        for (Map.Entry<String, Set<String>> e : homeActivities(c).entrySet()) {
-            String pkg = e.getKey();
+    /** Packages the user can pick as their launcher: every home app that isn't built in. */
+    static List<String> choices(Context c) {
+        List<String> out = new ArrayList<>();
+        for (String pkg : homeActivities(c).keySet()) {
             if (pkg.equals(c.getPackageName()) || pkg.toLowerCase().contains("setting")) continue;
             if (pkg.startsWith("com.amazon.") || pkg.startsWith("com.google.android.")) continue;
-            if (seen.add(pkg)) out.add(new ComponentName(pkg, e.getValue().iterator().next()));
+            out.add(pkg);
         }
         return out;
     }

@@ -151,11 +151,8 @@ public class RedirectService extends AccessibilityService
     @Override
     public void onAccessibilityEvent(AccessibilityEvent e) {
         if (e == null || !usable) return;
-        int type = e.getEventType();
-        if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
-                && type != AccessibilityEvent.TYPE_WINDOWS_CHANGED) return;
-
-        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+        // The service only subscribes to window state and window list changes.
+        if (e.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             String pkg = str(e.getPackageName());
             String cls = str(e.getClassName());
             if (pkg == null) return;
@@ -194,7 +191,7 @@ public class RedirectService extends AccessibilityService
             if (homes != null && homes.contains(lastStockActivity)) {
                 beginRedirect("back on built-in home");
                 main.removeCallbacks(fallbackOpen);
-                main.postDelayed(fallbackOpen, 150);
+                main.postDelayed(fallbackOpen, SETTLE_NO_LOG);
             }
         }
     }
@@ -272,6 +269,7 @@ public class RedirectService extends AccessibilityService
             lastOpen = 0;
             Log.i(TAG, "redirect: " + why);
         }
+        main.removeCallbacks(finishLater);   // a new Home press cancels a pending reveal
         showCover();
         main.removeCallbacks(poll);
         main.postDelayed(poll, POLL);
@@ -322,9 +320,12 @@ public class RedirectService extends AccessibilityService
         Log.i(TAG, "launcher in front " + (SystemClock.uptimeMillis() - redirectStart) + " ms after Home");
         main.removeCallbacks(poll);
         main.removeCallbacks(fallbackOpen);
-        main.postDelayed(new Runnable() { @Override public void run() { finishRedirect(); } },
-                HOLD_AFTER_ARRIVAL);
+        main.postDelayed(finishLater, HOLD_AFTER_ARRIVAL);
     }
+
+    private final Runnable finishLater = new Runnable() { @Override public void run() {
+        finishRedirect();
+    }};
 
     private final Runnable coverLimit = new Runnable() { @Override public void run() {
         if (redirecting) Log.i(TAG, "cover time limit reached");
@@ -333,6 +334,7 @@ public class RedirectService extends AccessibilityService
 
     private void finishRedirect() {
         redirecting = false;
+        main.removeCallbacks(finishLater);
         main.removeCallbacks(poll);
         main.removeCallbacks(fallbackOpen);
         main.removeCallbacks(coverLimit);

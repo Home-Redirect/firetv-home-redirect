@@ -5,7 +5,7 @@ import android.content.SharedPreferences;
 
 /** Small wrapper around the app's settings. */
 final class Prefs {
-    static final String FILE = "settings";
+    private static final String FILE = "settings";
     static final String KEY_TARGET = "target_package";
     static final String KEY_SPINNER = "show_spinner";
     static final String KEY_ENABLED = "enabled";
