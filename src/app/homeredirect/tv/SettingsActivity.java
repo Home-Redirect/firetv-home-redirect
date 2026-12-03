@@ -21,6 +21,10 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.NetworkInterface;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -95,7 +99,11 @@ public class SettingsActivity extends Activity {
         final boolean spin = Prefs.spinner(this);
         PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
 
-        boolean a11y = accessibilityOn(svc);
+        // Switch the redirect service back on by itself if it was turned off (needs Auto-repair).
+        boolean wasOn = Repair.serviceOn(this);
+        boolean a11y = Repair.ensureServiceOn(this);
+        if (a11y && !wasOn) Toast.makeText(this, "Redirect service switched back on", Toast.LENGTH_SHORT).show();
+        boolean repair = Repair.allowed(this);
         boolean bg = Settings.canDrawOverlays(this);
         boolean logs = checkSelfPermission("android.permission.READ_LOGS") == PackageManager.PERMISSION_GRANTED;
         boolean kept = pm != null && pm.isIgnoringBatteryOptimizations(pkg);
@@ -113,15 +121,26 @@ public class SettingsActivity extends Activity {
         }});
 
         header("Setup");
-        setup("Redirect service", a11y,
-                "adb shell settings put secure enabled_accessibility_services " + svc
-                        + "\nadb shell settings put secure accessibility_enabled 1", null);
-        setup("Open in background", bg, "adb shell appops set " + pkg + " SYSTEM_ALERT_WINDOW allow",
-                new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + pkg)));
-        setup("Fast Home detection", logs,
-                "adb shell pm grant " + pkg + " android.permission.READ_LOGS\nadb shell am force-stop " + pkg, null);
-        setup("Keep running", kept, "adb shell dumpsys deviceidle whitelist +" + pkg,
-                new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + pkg)));
+        setup("Redirect service", a11y, null, null,
+                "adb shell settings put secure enabled_accessibility_services " + svc,
+                "adb shell settings put secure accessibility_enabled 1");
+        setup("Open in background", bg,
+                new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + pkg)), null,
+                "adb shell appops set " + pkg + " SYSTEM_ALERT_WINDOW allow");
+        setup("Auto-repair", repair, null,
+                "Lets Home Redirect switch its redirect service back on by itself, for example after "
+                        + "it has been force-closed. Just open Home Redirect and it fixes itself.",
+                "adb shell pm grant " + pkg + " " + Repair.PERMISSION);
+        setup("Fast Home detection", logs, null,
+                repair ? "The last command closes Home Redirect. Open it again afterwards and it "
+                        + "switches the redirect service back on by itself."
+                        : "The last command switches the redirect service off, so set up Redirect "
+                        + "service again afterwards (or set up Auto-repair first).",
+                "adb shell pm grant " + pkg + " android.permission.READ_LOGS",
+                "adb shell am force-stop " + pkg);
+        setup("Keep running", kept,
+                new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + pkg)), null,
+                "adb shell dumpsys deviceidle whitelist +" + pkg);
 
         list.addView(new View(this), new LinearLayout.LayoutParams(1, dp(14)));
         row("done", "Done", "", false, new Runnable() { public void run() {
@@ -130,18 +149,13 @@ public class SettingsActivity extends Activity {
         }});
     }
 
-    private boolean accessibilityOn(String svc) {
-        String on = Settings.Secure.getString(getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
-        return on != null && (on.contains(svc) || on.contains(getPackageName() + "/.RedirectService"));
-    }
-
     // ================================================================== actions
 
     private void chooseLauncher(String current) {
         final List<String> choices = Launchers.choices(this);
         if (choices.isEmpty()) {
             alert("No launchers installed",
-                    "Install a launcher such as Monet, Projectivy or FLauncher, then come back here.", null);
+                    "Install a launcher such as Monet, Projectivy or FLauncher, then come back here.", null, false);
             return;
         }
         String[] names = new String[choices.size()];
@@ -164,9 +178,12 @@ public class SettingsActivity extends Activity {
                 .show();
     }
 
-    private void alert(String title, String message, final Intent fix) {
+    private void alert(String title, String message, final Intent fix, boolean adbHelp) {
         AlertDialog.Builder b = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle(title).setMessage(message).setNegativeButton("Close", null);
+        if (adbHelp) b.setNeutralButton("New to ADB?", new DialogInterface.OnClickListener() {
+            @Override public void onClick(DialogInterface d, int w) { adbHelp(); }
+        });
         if (fix != null) b.setPositiveButton("Fix", new DialogInterface.OnClickListener() {
             @Override public void onClick(DialogInterface d, int w) {
                 try {
@@ -180,6 +197,52 @@ public class SettingsActivity extends Activity {
         b.show();
     }
 
+    /** Step-by-step help for people who have never used ADB. */
+    private void adbHelp() {
+        String ip = ipAddress();
+        String ipStep = ip != null
+                ? "3. Note down your Fire TV's IP address: " + ip + "\n(It's also under Settings > My Fire TV > About > Network.)"
+                : "3. Find your Fire TV's IP address under Settings > My Fire TV > About > Network, and note it down.";
+        alert("Using ADB for the first time",
+                "ADB lets a computer on the same Wi-Fi send setup commands to your Fire TV. "
+                        + "You only need to set it up once.\n\n"
+                        + "ON YOUR FIRE TV\n\n"
+                        + "1. Go to Settings > My Fire TV > About and select your device name "
+                        + "(e.g. Fire TV Stick 4K Max) 7 times, until it says you're a developer. "
+                        + "Skip this if Developer options is already in My Fire TV.\n\n"
+                        + "2. Go back to Settings > My Fire TV > Developer options and turn on ADB debugging.\n\n"
+                        + ipStep + "\n\n"
+                        + "ON A WINDOWS COMPUTER\n\n"
+                        + "4. Right-click the Start button and choose Terminal (or Windows PowerShell).\n\n"
+                        + "5. Install ADB by typing this and pressing Enter, then close the window and open it again:\n\n"
+                        + "winget install Google.PlatformTools\n\n"
+                        + "6. Connect to your Fire TV" + (ip != null ? ":" : " (replace YOUR-FIRE-TV-IP with the address from step 3):")
+                        + "\n\nadb connect " + ipOrPlaceholder() + ":5555\n\n"
+                        + "7. Your TV asks whether to allow debugging. Tick Always allow from this computer "
+                        + "and select OK. If the first connect failed, run it again.\n\n"
+                        + "8. Now type the commands shown for each setup step, one at a time.",
+                null, false);
+    }
+
+    /** This Fire TV's address on the home network, for the adb connect command. */
+    private static String ipAddress() {
+        try {
+            for (NetworkInterface n : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                if (!n.isUp() || n.isLoopback()) continue;
+                for (InetAddress a : Collections.list(n.getInetAddresses())) {
+                    if (a instanceof Inet4Address && !a.isLoopbackAddress()) return a.getHostAddress();
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    private static String ipOrPlaceholder() {
+        String ip = ipAddress();
+        return ip != null ? ip : "YOUR-FIRE-TV-IP";
+    }
+
     // ================================================================== rows
 
     private void header(String s) {
@@ -191,7 +254,8 @@ public class SettingsActivity extends Activity {
      * A setup step. Done: a plain, unselectable line with a green tick, so it reads as a
      * confirmation rather than a setting. Not done: a selectable row that explains the fix.
      */
-    private void setup(final String label, boolean ok, final String adb, final Intent fix) {
+    private void setup(final String label, boolean ok, final Intent fix, final String note,
+                       final String... commands) {
         if (ok) {
             LinearLayout r = new LinearLayout(this);
             r.setGravity(Gravity.CENTER_VERTICAL);
@@ -204,8 +268,13 @@ public class SettingsActivity extends Activity {
         }
         row("setup:" + label, label, "Set up", true, new Runnable() { public void run() {
             boolean canFix = fix != null && fix.resolveActivity(getPackageManager()) != null;
-            alert(label, (canFix ? "Select Fix, or run this from a computer:\n\n"
-                    : "Run this from a computer:\n\n") + adb, canFix ? fix : null);
+            StringBuilder m = new StringBuilder();
+            if (note != null) m.append(note).append("\n\n");
+            m.append(canFix ? "Select Fix, or run these on a computer, one at a time:"
+                    : "Run these on a computer, one at a time:");
+            m.append("\n\nadb connect ").append(ipOrPlaceholder()).append(":5555");
+            for (String c : commands) m.append("\n\n").append(c);
+            alert(label, m.toString(), canFix ? fix : null, true);
         }});
     }
 
