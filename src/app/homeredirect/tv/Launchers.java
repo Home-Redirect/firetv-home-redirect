@@ -1,5 +1,6 @@
 package app.homeredirect.tv;
 
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -55,6 +56,18 @@ final class Launchers {
             out.add(pkg);
         }
         return out;
+    }
+
+    /**
+     * The launcher's own accessibility service, if it has one. Launchers use it for extra
+     * features such as an app switcher or a dock, but Fire OS hides it from its menus.
+     */
+    static ComponentName accessibilityService(Context c, String pkg) {
+        if (pkg == null) return null;
+        Intent i = new Intent("android.accessibilityservice.AccessibilityService").setPackage(pkg);
+        List<ResolveInfo> found = c.getPackageManager().queryIntentServices(i, 0);
+        if (found == null || found.isEmpty() || found.get(0).serviceInfo == null) return null;
+        return new ComponentName(pkg, found.get(0).serviceInfo.name);
     }
 
     static CharSequence label(Context c, String pkg) {
