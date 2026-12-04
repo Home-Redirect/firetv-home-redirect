@@ -10,7 +10,7 @@ Fire OS ignores the "default home app" setting, so a third-party launcher normal
 >
 > On your Fire TV, open the **Downloader** app and enter **7857609** to install the latest version. Or download `home-redirect.apk` from [Releases](../../releases).
 >
-> After installing, there's a one-time [setup](#setup) from a computer.
+> After installing, it needs switching on once from a computer: see [Setup](#setup).
 
 ## Features
 
@@ -28,22 +28,27 @@ Fire OS ignores the "default home app" setting, so a third-party launcher normal
 
 ## Setup
 
-Setup is done once, from a computer, using ADB (Android Debug Bridge). If you've never used ADB, start with [First time using ADB](#first-time-using-adb) below. It takes about five minutes.
+Setup has two parts: installing the app, then switching it on. The second part needs a computer once, using ADB (Android Debug Bridge), because Fire OS hides the setting it needs. It takes about five minutes.
 
-In every command, replace `YOUR-FIRE-TV-IP` with your Fire TV's IP address (for example `192.168.1.50`). Run the commands one at a time.
+### 1. Install your launcher and Home Redirect
+
+**If you already use Downloader:** open **Downloader** on your Fire TV and enter code **7857609**. It always gets the latest version. You've already unlocked Developer options, so you can skip step 1 of [First time using ADB](#first-time-using-adb).
+
+**If you don't:** follow [First time using ADB](#first-time-using-adb) first. Then download `home-redirect.apk` from [Releases](../../releases) and run this from the folder you saved it in:
+```
+adb install home-redirect.apk
+```
+
+### 2. Switch it on (from a computer, once)
+
+In every command, replace `YOUR-FIRE-TV-IP` with your Fire TV's IP address (for example `192.168.1.50`). Run the commands one at a time. New to ADB? See [First time using ADB](#first-time-using-adb).
 
 1. **Connect to your Fire TV:**
    ```
    adb connect YOUR-FIRE-TV-IP:5555
    ```
 
-2. **Install your launcher, then Home Redirect.** Download `home-redirect.apk` from [Releases](../../releases) and run this from the folder you saved it in:
-   ```
-   adb install home-redirect.apk
-   ```
-   Or install it on the Fire TV itself: open the **Downloader** app and enter code **7857609**. It always gets the latest version.
-
-3. **Switch the redirect on.** Fire OS hides third-party accessibility services from its menus, so this is done over ADB:
+2. **Switch the redirect on.** Fire OS hides third-party accessibility services from its menus, so this is done over ADB:
    ```
    adb shell settings put secure enabled_accessibility_services app.homeredirect.tv/app.homeredirect.tv.RedirectService
    ```
@@ -53,17 +58,17 @@ In every command, replace `YOUR-FIRE-TV-IP` with your Fire TV's IP address (for 
    ```
    Note: this replaces any other accessibility services you had switched on. Your launcher's own service can be switched back on afterwards from Home Redirect (see *Optional: your launcher's extra features* below).
 
-4. **Allow it to open your launcher from the background:**
+3. **Allow it to open your launcher from the background:**
    ```
    adb shell appops set app.homeredirect.tv SYSTEM_ALERT_WINDOW allow
    ```
 
-5. **Recommended: Auto-repair.** Android switches the redirect off if the app is ever force-closed. With this, opening Home Redirect switches it back on by itself, with no computer needed. It also checks when the Fire TV starts up and after updates.
+4. **Recommended: Auto-repair.** Android switches the redirect off if the app is ever force-closed. With this, opening Home Redirect switches it back on by itself, with no computer needed. It also checks when the Fire TV starts up and after updates.
    ```
    adb shell pm grant app.homeredirect.tv android.permission.WRITE_SECURE_SETTINGS
    ```
 
-6. **Recommended: fast Home detection.** Without this the redirect still works, but reacts later, so you may see Amazon's home screen briefly.
+5. **Recommended: fast Home detection.** Without this the redirect still works, but reacts later, so you may see Amazon's home screen briefly.
    ```
    adb shell pm grant app.homeredirect.tv android.permission.READ_LOGS
    ```
@@ -71,14 +76,14 @@ In every command, replace `YOUR-FIRE-TV-IP` with your Fire TV's IP address (for 
    ```
    adb shell am force-stop app.homeredirect.tv
    ```
-   The second command closes Home Redirect so the change takes effect, which also switches the redirect off. Open Home Redirect again and, with Auto-repair set up, it switches itself back on. Without Auto-repair, repeat step 3.
+   The second command closes Home Redirect so the change takes effect, which also switches the redirect off. Open Home Redirect again and, with Auto-repair set up, it switches itself back on. Without Auto-repair, repeat step 2.
 
-7. **Recommended: stop Fire OS closing it to save power.** Open Home Redirect, select **Keep running**, then **Fix**. If Fire OS doesn't offer that screen, use:
+6. **Recommended: stop Fire OS closing it to save power.** Open Home Redirect, select **Keep running**, then **Fix**. If Fire OS doesn't offer that screen, use:
    ```
    adb shell dumpsys deviceidle whitelist +app.homeredirect.tv
    ```
 
-8. **Open Home Redirect** from your apps, choose your launcher, and press Home.
+7. **Open Home Redirect** from your apps, choose your launcher, and press Home.
 
 **Optional: install updates.** To let Home Redirect install its own updates, select **Install updates** under Setup, then **Fix**, and press Select on **Install unknown apps**. Home Redirect is already highlighted in the list, so press Select again to switch it on. You can also do it yourself at Settings > My Fire TV > Developer options > Install unknown apps > Home Redirect. You still confirm each update on the Fire TV's install screen.
 
@@ -90,7 +95,7 @@ The settings screen ticks off each step as it's done. Anything still missing sho
 
 **On your Fire TV:**
 
-1. Go to **Settings > My Fire TV > About** and select your device name (for example *Fire TV Stick 4K Max*) 7 times, until a message says you're now a developer. If **Developer options** already appears under My Fire TV, skip this.
+1. Go to **Settings > My Fire TV > About** and select your device name (for example *Fire TV Stick 4K Max*) 7 times, until a message says you're now a developer. If **Developer options** already appears under My Fire TV (it will if you use Downloader), skip this.
 2. Go back to **Settings > My Fire TV > Developer options** and turn on **ADB debugging**.
 3. Go to **Settings > My Fire TV > About > Network** and note down the **IP address** (for example `192.168.1.50`). This is your `YOUR-FIRE-TV-IP`.
 
@@ -107,11 +112,11 @@ The settings screen ticks off each step as it's done. Anything still missing sho
    adb connect YOUR-FIRE-TV-IP:5555
    ```
 7. Your TV asks whether to allow debugging. Tick **Always allow from this computer** and select **OK**. If the first connect said it failed, run it again.
-8. Carry on with the [Setup](#setup) steps.
+8. Carry on with the [Setup](#setup): install Home Redirect if you haven't yet, then switch it on.
 
 On a Mac, install ADB with [Homebrew](https://brew.sh) (`brew install android-platform-tools`) and use the Terminal app. Everything else is the same.
 
-Tip: the Fire TV's IP address can change after a router restart. If `adb connect` stops working, check it again in step 3.
+Tip: the Fire TV's IP address can change after a router restart. If `adb connect` stops working, check it again (step 3 above).
 
 ## What you'll see
 
@@ -128,7 +133,7 @@ Pressing Home shows a short black screen, then your launcher. That black moment 
 ## Troubleshooting
 
 - **Home still goes to Amazon:** open Home Redirect and check every setup item has a tick.
-- **It stopped working after a while, or after the app was force-closed:** Android switches the redirect off when the app is force-closed, and Fire OS sometimes does so after an update. With Auto-repair (step 5), just open Home Redirect. Without it, run step 3 again.
+- **It stopped working after a while, or after the app was force-closed:** Android switches the redirect off when the app is force-closed, and Fire OS sometimes does so after an update. With Auto-repair (Setup part 2, step 4), just open Home Redirect. Without it, run step 2 again.
 - **A launcher's first-time setup sends you to Settings > Applications:** some launchers (Projectivy, for example) ask for notification access, which Fire TV doesn't let apps grant. Press Back to carry on with the launcher's setup. To grant it anyway, find the launcher's listener with `adb shell cmd package query-services --components -a android.service.notification.NotificationListenerService` and switch it on with `adb shell cmd notification allow_listener <that line>`.
 - **Home goes back to your launcher even with the redirect off:** your launcher's own service is bringing it back. Switching **Redirect Home button** off pauses it automatically; if you've switched **<launcher> features** back on, switch it off too.
 - **The "Allow USB debugging?" prompt never appears:** some Fire OS versions stop showing it for new connections. Computers that were already allowed keep working. Turning **ADB debugging** off and on, or restarting the Fire TV, sometimes brings it back.
