@@ -115,6 +115,7 @@ public class SettingsActivity extends Activity {
                 new Runnable() { public void run() { chooseLauncher(target); } });
         row("enabled", "Redirect Home button", on ? "On" : "Off", false, new Runnable() { public void run() {
             Prefs.get(SettingsActivity.this).edit().putBoolean(Prefs.KEY_ENABLED, !on).apply();
+            redirectChanged(target, !on);
             build();
         }});
         // Selecting it steps through: app logo -> spinner -> off.
@@ -132,7 +133,8 @@ public class SettingsActivity extends Activity {
         if (extra != null) {
             final boolean extraOn = Repair.isOn(this, extra);
             final String name = launcher;
-            row("features", name + " features", extraOn ? "On" : "Off", false, new Runnable() { public void run() {
+            final boolean paused = Prefs.get(this).getBoolean(Prefs.KEY_FEATURES_PAUSED, false);
+            row("features", name + " features", extraOn ? "On" : paused ? "Paused" : "Off", false, new Runnable() { public void run() {
                 launcherFeatures(name, extra, !extraOn);
             }});
         }
@@ -200,8 +202,35 @@ public class SettingsActivity extends Activity {
      * here and kept on; without it, show the ADB commands, already including every service
      * that's on now so nothing else gets switched off.
      */
+    /**
+     * The launcher's own service can bring the launcher back by itself, so switching the
+     * redirect off pauses it too (it can still be switched back on in its own row), and
+     * switching the redirect on again restores it.
+     */
+    private void redirectChanged(String target, boolean redirectOn) {
+        ComponentName svc = Launchers.accessibilityService(this, target);
+        if (svc == null) return;
+        String name = Launchers.label(this, target).toString();
+        android.content.SharedPreferences p = Prefs.get(this);
+        if (!redirectOn) {
+            if (!Repair.isOn(this, svc)) return;
+            if (Repair.allowed(this) && Repair.set(this, svc, false)) {
+                p.edit().putBoolean(Prefs.KEY_FEATURES_PAUSED, true).apply();
+                Toast.makeText(this, name + " features paused too, so " + name
+                        + " won't bring itself back. You can switch them on again below.", Toast.LENGTH_LONG).show();
+            } else {
+                Toast.makeText(this, name + "'s own features can still bring you back to " + name
+                        + ". Switch off " + name + " features to stop that.", Toast.LENGTH_LONG).show();
+            }
+        } else if (p.getBoolean(Prefs.KEY_FEATURES_PAUSED, false)) {
+            p.edit().putBoolean(Prefs.KEY_FEATURES_PAUSED, false).apply();
+            Repair.set(this, svc, true);
+        }
+    }
+
     private void launcherFeatures(String name, ComponentName svc, boolean on) {
-        Prefs.get(this).edit().putBoolean(Prefs.KEY_LAUNCHER_FEATURES, on).apply();
+        Prefs.get(this).edit().putBoolean(Prefs.KEY_LAUNCHER_FEATURES, on)
+                .putBoolean(Prefs.KEY_FEATURES_PAUSED, false).apply();
         if (Repair.allowed(this)) {
             if (Repair.set(this, svc, on) && on) {
                 Toast.makeText(this, name + "'s extra features are on. Set them up in " + name + "'s settings.",
