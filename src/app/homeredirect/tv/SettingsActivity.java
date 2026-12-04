@@ -128,7 +128,6 @@ public class SettingsActivity extends Activity {
         rows = list;
         final String target = Prefs.target(this);
         final String pkg = getPackageName();
-        final String svc = pkg + "/" + RedirectService.class.getName();
         final boolean on = Prefs.enabled(this);
         final String loader = Prefs.loader(this);
         PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
@@ -183,23 +182,19 @@ public class SettingsActivity extends Activity {
         }});
 
         header("Setup");
-        setup("Redirect service", a11y, null, null,
-                "adb shell settings put secure enabled_accessibility_services " + svc,
-                "adb shell settings put secure accessibility_enabled 1");
+        // Every computer step is one command: it grants Auto-repair along with the rest, so
+        // reopening Home Redirect switches the redirect service on by itself (keeping any other
+        // services, such as the launcher's, switched on).
+        final String all = setupCommand(pkg);
+        setup("Redirect service", a11y, null,
+                "Fire OS hides this switch, so it's set up once from a computer.", all);
         setup("Open in background", bg,
-                new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + pkg)), null,
-                "adb shell appops set " + pkg + " SYSTEM_ALERT_WINDOW allow");
+                new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + pkg)), null, all);
         setup("Auto-repair", repair, null,
                 "Lets Home Redirect switch its redirect service back on by itself, for example after "
-                        + "it has been force-closed. Just open Home Redirect and it fixes itself.",
-                "adb shell pm grant " + pkg + " " + Repair.PERMISSION);
+                        + "it has been force-closed. Just open Home Redirect and it fixes itself.", all);
         setup("Fast Home detection", logs, null,
-                repair ? "The last command closes Home Redirect. Open it again afterwards and it "
-                        + "switches the redirect service back on by itself."
-                        : "The last command switches the redirect service off, so set up Redirect "
-                        + "service again afterwards (or set up Auto-repair first).",
-                "adb shell pm grant " + pkg + " android.permission.READ_LOGS",
-                "adb shell am force-stop " + pkg);
+                "Lets the redirect react the instant Home is pressed.", all);
         if (Updates.enabled(this)) {
             // Done with the remote: no computer needed.
             Intent allow = Updates.allowIntent(this);
@@ -212,8 +207,7 @@ public class SettingsActivity extends Activity {
                             : "\n\nSelect Fix and switch it on."));
         }
         setup("Keep running", kept,
-                new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + pkg)), null,
-                "adb shell dumpsys deviceidle whitelist +" + pkg);
+                new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + pkg)), null, all);
 
         // Done sits below the list, always on screen.
         doneBar.removeAllViews();
@@ -363,8 +357,17 @@ public class SettingsActivity extends Activity {
                         + "\n\nadb connect " + ipOrPlaceholder() + ":5555\n\n"
                         + "7. Your TV asks whether to allow debugging. Tick Always allow from this computer "
                         + "and select OK. If the first connect failed, run it again.\n\n"
-                        + "8. Now type the commands shown for each setup step, one at a time.",
+                        + "8. Now type the setup command shown on the previous screen.",
                 null, false);
+    }
+
+    /** The one command that grants everything Home Redirect needs from a computer. */
+    static String setupCommand(String pkg) {
+        return "adb shell \"pm grant " + pkg + " android.permission.WRITE_SECURE_SETTINGS; "
+                + "pm grant " + pkg + " android.permission.READ_LOGS; "
+                + "appops set " + pkg + " SYSTEM_ALERT_WINDOW allow; "
+                + "dumpsys deviceidle whitelist +" + pkg + "; "
+                + "am force-stop " + pkg + "\"";
     }
 
     /** This Fire TV's address on the home network, for the adb connect command. */
@@ -414,10 +417,11 @@ public class SettingsActivity extends Activity {
             StringBuilder m = new StringBuilder();
             if (note != null) m.append(note).append("\n\n");
             if (commands.length > 0) {
-                m.append(canFix ? "Select Fix, or run these on a computer, one at a time:"
-                        : "Run these on a computer, one at a time:");
+                m.append(canFix ? "Select Fix, or set up everything at once from a computer:"
+                        : "Set up everything at once from a computer. Run these two commands:");
                 m.append("\n\nadb connect ").append(ipOrPlaceholder()).append(":5555");
                 for (String c : commands) m.append("\n\n").append(c);
+                m.append("\n\nThis closes Home Redirect. Open it again and it switches itself on.");
             }
             alert(label, m.toString().trim(), canFix ? fix : null, commands.length > 0);
         }});
