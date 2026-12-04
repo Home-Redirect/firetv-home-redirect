@@ -91,7 +91,6 @@ public class RedirectService extends AccessibilityService
     private boolean redirecting;
     private long redirectStart, lastOpen;
     private boolean targetArrived;
-    private int seenInFront;                        // checks in a row that found the launcher in front
     private String lastStockActivity = "";          // last built-in launcher screen we saw
     private long appHandoffUntil;                   // built-in home was opened by an app
 
@@ -282,7 +281,6 @@ public class RedirectService extends AccessibilityService
         if (!redirecting) {
             redirecting = true;
             targetArrived = false;
-            seenInFront = 0;
             redirectStart = SystemClock.uptimeMillis();
             lastOpen = 0;
             Log.i(TAG, "redirect: " + why);
@@ -322,14 +320,8 @@ public class RedirectService extends AccessibilityService
             String top = topAppPackage();
             long sinceOpen = SystemClock.uptimeMillis() - lastOpen;
             if (target.equals(top) && lastOpen > 0 && sinceOpen >= STALE) {
-                // The launcher's window can be listed a moment before it has drawn over the
-                // built-in home, so only trust this once it's been seen on two checks in a row.
-                if (++seenInFront >= 2) {
-                    onTargetArrived();
-                    return;
-                }
-            } else {
-                seenInFront = 0;
+                onTargetArrived();
+                return;
             }
             if (top != null && stockHomes.containsKey(top) && lastOpen > 0) {
                 openTarget("built-in home still in front");
