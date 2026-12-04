@@ -12,7 +12,6 @@ import android.content.res.ColorStateList;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
-import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -30,7 +29,6 @@ import android.widget.ProgressBar;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -47,9 +45,9 @@ import java.util.regex.Pattern;
  *     - accessibility window events: the built-in home activity appearing (also catches
  *       Back to home and waking from sleep).
  *  2. Put a black cover over the screen straight away (with the logo animation if it takes a moment).
- *  3. Open the chosen launcher once the built-in home has settled (if it's opened earlier,
- *     the built-in home finishes starting on top of it), then keep checking until the
- *     launcher is really in front, re-opening it if the built-in home pops back on top.
+ *  3. Open the chosen launcher once the built-in home has settled (opening it any earlier
+ *     makes Fire OS stall for ~0.5 s), then keep checking until the launcher is really in
+ *     front, re-opening it if the built-in home pops back on top.
  *  4. Take the cover away shortly after the launcher is confirmed in front.
  *
  * While the cover is up, remote presses are ignored, so pressing OK on the black screen
@@ -68,7 +66,7 @@ public class RedirectService extends AccessibilityService
     private static final long POLL = 300;              // how often to check while redirecting
     private static final long STALE = 150;             // ignore "launcher in front" reports this soon
     private static final long RELAUNCH_GAP = 350;      // minimum gap between re-opens
-    private static final long HOLD_AFTER_ARRIVAL = 450;// let Fire OS finish its fade first (shorter shows stale frames)
+    private static final long HOLD_AFTER_ARRIVAL = 450;// let Fire OS finish its fade first
     private static final long COVER_LIMIT = 3500;      // the cover never stays longer than this
     private static final long LOADER_DELAY = 250;      // no animation flicker on quick switches
 
@@ -145,7 +143,6 @@ public class RedirectService extends AccessibilityService
     }
 
     private void reload() {
-        activityCache.clear();
         target = Prefs.target(this);
         stockHomes = Launchers.stockHomes(this, target);
         usable = target != null && Prefs.enabled(this) && Launchers.openIntent(this, target) != null;
@@ -195,11 +192,6 @@ public class RedirectService extends AccessibilityService
 
         // Window list changed (no class name). Only useful as an early hint when the user
         // returns to the built-in home screen (e.g. with Back) and we're not redirecting yet.
-        // Skip the many changes that don't switch the active window (titles, sizes, overlays),
-        // as checking the top window means asking the system for its window list.
-        if (Build.VERSION.SDK_INT >= 28 && (e.getWindowChanges()
-                & (AccessibilityEvent.WINDOWS_CHANGE_ACTIVE | AccessibilityEvent.WINDOWS_CHANGE_ADDED
-                | AccessibilityEvent.WINDOWS_CHANGE_REMOVED)) == 0) return;
         if (!redirecting && SystemClock.uptimeMillis() >= appHandoffUntil) {
             String top = topAppPackage();
             Set<String> homes = top == null ? null : stockHomes.get(top);
@@ -231,7 +223,6 @@ public class RedirectService extends AccessibilityService
                     String line;
                     while (logRunning && (line = r.readLine()) != null) {
                         if (SystemClock.elapsedRealtime() - started < 800) continue; // old backlog
-                        if (!line.contains("category.HOME")) continue;      // cheap pre-check
                         Matcher m = START_LINE.matcher(line);
                         if (!m.find()) continue;
                         final String pkg = m.group(1);
@@ -463,46 +454,29 @@ public class RedirectService extends AccessibilityService
     private String topAppPackage() {
         try {
             List<AccessibilityWindowInfo> wins = getWindows();
-            String pkg = null;
-            boolean found = false;
             for (AccessibilityWindowInfo w : wins) {
-                if (!found && w.getType() == AccessibilityWindowInfo.TYPE_APPLICATION) {
-                    found = true;
-                    pkg = packageOf(w.getRoot());
-                }
-                w.recycle();
+                if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+                AccessibilityNodeInfo root = w.getRoot();
+                if (root != null && root.getPackageName() != null) return root.getPackageName().toString();
+                break;
             }
-            return found && pkg != null ? pkg : packageOf(getRootInActiveWindow());
+            AccessibilityNodeInfo root = getRootInActiveWindow();
+            if (root != null && root.getPackageName() != null) return root.getPackageName().toString();
         } catch (Exception ignored) {
         }
         return null;
     }
 
-    private static String packageOf(AccessibilityNodeInfo node) {
-        if (node == null) return null;
-        String pkg = str(node.getPackageName());
-        node.recycle();
-        return pkg;
-    }
-
     /** True if cls is a real activity of pkg (not a dialog, popup or view class). */
     private boolean isActivity(String pkg, String cls) {
         if (cls == null) return false;
-        String key = pkg + "/" + cls;
-        Boolean known = activityCache.get(key);
-        if (known != null) return known;
-        boolean is;
         try {
             getPackageManager().getActivityInfo(new ComponentName(pkg, cls), 0);
-            is = true;
+            return true;
         } catch (PackageManager.NameNotFoundException e) {
-            is = false;
+            return false;
         }
-        activityCache.put(key, is);
-        return is;
     }
-
-    private final Map<String, Boolean> activityCache = new HashMap<>();
 
     private static String str(CharSequence s) {
         return s == null ? null : s.toString();
