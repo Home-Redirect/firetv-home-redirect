@@ -119,6 +119,7 @@ public class RedirectService extends AccessibilityService
 
     @Override
     protected void onServiceConnected() {
+        if (Repair.freshStart(this)) return;        // comes straight back with a clean start
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         running = this;
         Prefs.get(this).registerOnSharedPreferenceChangeListener(this);

@@ -111,4 +111,31 @@ public class Repair extends BroadcastReceiver {
         }
         return b.toString();
     }
+
+    private static final String KEY_BOUND_PID = "service_bound_pid";
+
+    /**
+     * Fire OS lets an accessibility service open apps straight after Home is pressed, but only
+     * when the service was switched on normally. If the app's process is killed (for example by
+     * a permission change) Android restarts the service without that allowance, and the launcher
+     * then only opens after a 5-second block. So the first time the service starts in each new
+     * process, switch it off and on again to give it a clean start. Needs Auto-repair.
+     * Returns true if a restart was started.
+     */
+    static boolean freshStart(Context c) {
+        if (!allowed(c)) return false;
+        int pid = android.os.Process.myPid();
+        android.content.SharedPreferences p = Prefs.get(c);
+        if (p.getInt(KEY_BOUND_PID, 0) == pid) return false;       // already did it in this process
+        p.edit().putInt(KEY_BOUND_PID, pid).commit();
+        final Context app = c.getApplicationContext();
+        final ComponentName svc = mine(app);
+        Log.i(RedirectService.TAG, "restarting the redirect service cleanly");
+        set(app, svc, false);
+        // Separate handler: the service's own one is cleared when it stops.
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(new Runnable() {
+            @Override public void run() { set(app, svc, true); }
+        }, 500);
+        return true;
+    }
 }

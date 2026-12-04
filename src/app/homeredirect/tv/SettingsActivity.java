@@ -182,19 +182,20 @@ public class SettingsActivity extends Activity {
         }});
 
         header("Setup");
-        // Every computer step is one command: it grants Auto-repair along with the rest, so
-        // reopening Home Redirect switches the redirect service on by itself (keeping any other
-        // services, such as the launcher's, switched on).
-        final String all = setupCommand(pkg);
-        setup("Redirect service", a11y, null,
-                "Fire OS hides this switch, so it's set up once from a computer.", all);
-        setup("Open in background", bg,
-                new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + pkg)), null, all);
-        setup("Auto-repair", repair, null,
-                "Lets Home Redirect switch its redirect service back on by itself, for example after "
-                        + "it has been force-closed. Just open Home Redirect and it fixes itself.", all);
-        setup("Fast Home detection", logs, null,
-                "Lets the redirect react the instant Home is pressed.", all);
+        // Everything that needs a computer is one row and one short command until it's done;
+        // then each item shows its own tick.
+        boolean computerDone = a11y && bg && repair && logs && kept;
+        if (computerDone) {
+            setup("Redirect service", true, null, null);
+            setup("Open in background", true, null, null);
+            setup("Auto-repair", true, null, null);
+            setup("Fast Home detection", true, null, null);
+            setup("Keep running", true, null, null);
+        } else {
+            row("setup:computer", "Set up with a computer", "Set up", true, new Runnable() { public void run() {
+                computerSetup();
+            }});
+        }
         if (Updates.enabled(this)) {
             // Done with the remote: no computer needed.
             Intent allow = Updates.allowIntent(this);
@@ -206,8 +207,6 @@ public class SettingsActivity extends Activity {
                                     + "Home Redirect to switch it on."
                             : "\n\nSelect Fix and switch it on."));
         }
-        setup("Keep running", kept,
-                new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + pkg)), null, all);
 
         // Done sits below the list, always on screen.
         doneBar.removeAllViews();
@@ -357,28 +356,63 @@ public class SettingsActivity extends Activity {
                         + "\n\nadb connect " + ipOrPlaceholder() + ":5555\n\n"
                         + "7. Your TV asks whether to allow debugging. Tick Always allow from this computer "
                         + "and select OK. If the first connect failed, run it again.\n\n"
-                        + "8. Now type the setup command shown on the previous screen.",
+                        + "8. Now type the second command from the previous screen.",
                 null, false);
     }
 
-    /** The one command that grants everything Home Redirect needs from a computer. */
-    static String setupCommand(String pkg) {
-        return "adb shell \"pm grant " + pkg + " android.permission.WRITE_SECURE_SETTINGS; "
-                + "pm grant " + pkg + " android.permission.READ_LOGS; "
-                + "appops set " + pkg + " SYSTEM_ALERT_WINDOW allow; "
-                + "dumpsys deviceidle whitelist +" + pkg + "; "
-                + "am force-stop " + pkg + "\"";
+    private void computerSetup() {
+        codeDialog("Set up with a computer",
+                "Fire OS only allows this from a computer, and only once. On a computer on the same "
+                        + "Wi-Fi, run these two commands:",
+                new String[]{"adb connect " + ipOrPlaceholder() + ":5555", SetupScript.COMMAND},
+                "Home Redirect closes. Open it again and it finishes setting itself up.");
+    }
+
+    /** A popup with commands in a left-aligned code box, so they're easy to read and type. */
+    private void codeDialog(String title, String intro, String[] commands, String outro) {
+        LinearLayout v = new LinearLayout(this);
+        v.setOrientation(LinearLayout.VERTICAL);
+        v.setPadding(dp(24), dp(8), dp(24), dp(4));
+        text(v, intro, 15, TEXT, REGULAR);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(round(Color.argb(90, 0, 0, 0), 10));
+        box.setPadding(dp(16), dp(12), dp(16), dp(12));
+        for (int i = 0; i < commands.length; i++) {
+            TextView c = text(box, commands[i], 14, TEXT, Typeface.MONOSPACE);
+            if (i > 0) c.setPadding(0, dp(10), 0, 0);
+        }
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.topMargin = dp(14);
+        blp.bottomMargin = dp(14);
+        v.addView(box, blp);
+        text(v, outro, 15, DIM, REGULAR);
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(title).setView(v)
+                .setNeutralButton("New to ADB?", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) { adbHelp(); }
+                })
+                .setNegativeButton("Close", null)
+                .show();
     }
 
     /** This Fire TV's address on the home network, for the adb connect command. */
     private static String ipAddress() {
         try {
+            String fallback = null;
             for (NetworkInterface n : Collections.list(NetworkInterface.getNetworkInterfaces())) {
-                if (!n.isUp() || n.isLoopback()) continue;
+                if (!n.isUp() || n.isLoopback() || n.isVirtual() || n.isPointToPoint()) continue;
+                String name = n.getName() == null ? "" : n.getName();
+                if (name.startsWith("tun") || name.startsWith("tailscale") || name.startsWith("ppp")
+                        || name.startsWith("wg")) continue;              // VPNs
                 for (InetAddress a : Collections.list(n.getInetAddresses())) {
-                    if (a instanceof Inet4Address && !a.isLoopbackAddress()) return a.getHostAddress();
+                    if (!(a instanceof Inet4Address) || a.isLoopbackAddress()) continue;
+                    if (a.isSiteLocalAddress()) return a.getHostAddress();   // 192.168.x, 10.x, 172.16-31.x
+                    if (fallback == null) fallback = a.getHostAddress();
                 }
             }
+            return fallback;
         } catch (Exception ignored) {
         }
         return null;
