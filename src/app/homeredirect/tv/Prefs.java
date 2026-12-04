@@ -12,6 +12,7 @@ final class Prefs {
     static final String LOADER_LOGO = "logo", LOADER_SPINNER = "spinner", LOADER_OFF = "off";
     static final String KEY_ENABLED = "enabled";
     static final String KEY_LAUNCHER_FEATURES = "launcher_features";   // keep the launcher's own service on
+    static final String KEY_FEATURES_PAUSED = "launcher_features_paused"; // paused because the redirect is off
 
     private Prefs() {}
 
@@ -28,5 +29,8 @@ final class Prefs {
         return p.getBoolean(KEY_SPINNER, true) ? LOADER_LOGO : LOADER_OFF;
     }
     static boolean enabled(Context c) { return get(c).getBoolean(KEY_ENABLED, true); }
-    static boolean launcherFeatures(Context c) { return get(c).getBoolean(KEY_LAUNCHER_FEATURES, false); }
+    static boolean launcherFeatures(Context c) {
+        SharedPreferences p = get(c);
+        return p.getBoolean(KEY_LAUNCHER_FEATURES, false) && !p.getBoolean(KEY_FEATURES_PAUSED, false);
+    }
 }

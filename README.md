@@ -70,7 +70,7 @@ In every command, replace `YOUR-FIRE-TV-IP` with your Fire TV's IP address (for 
 
 8. **Open Home Redirect** from your apps, choose your launcher, and press Home.
 
-**Optional: your launcher's extra features.** If your launcher has its own accessibility service (Monet, for example, uses one for its app switcher and dock), Home Redirect shows a **<launcher> features** switch. With Auto-repair set up, switch it on there and it stays on. Without Auto-repair, selecting it shows the ADB commands to run, already filled in so your other services stay on.
+**Optional: your launcher's extra features.** If your launcher has its own accessibility service (Monet, for example, uses one for its app switcher and dock), Home Redirect shows a **<launcher> features** switch. With Auto-repair set up, switch it on there and it stays on. Without Auto-repair, selecting it shows the ADB commands to run, already filled in so your other services stay on. Some launchers' services also bring the launcher back by themselves, so switching **Redirect Home button** off pauses the launcher's features too. You can switch them back on in their own row, and they come back on when you turn the redirect on again.
 
 The settings screen ticks off each step as it's done. Anything still missing shows **Set up**, and selecting it shows the commands, already filled in with your Fire TV's IP address.
 
