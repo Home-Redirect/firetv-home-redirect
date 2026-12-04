@@ -19,6 +19,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -48,6 +49,8 @@ public class SettingsActivity extends Activity {
     private static final Typeface MEDIUM = Typeface.create("sans-serif-medium", Typeface.NORMAL);
 
     private LinearLayout list;
+    private LinearLayout doneBar;                   // holds Done, pinned under the list
+    private LinearLayout rows;                      // where row() adds to
     private String focusKey;
 
     @Override
@@ -80,8 +83,25 @@ public class SettingsActivity extends Activity {
         list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
         list.setGravity(Gravity.CENTER_VERTICAL);
-        list.setPadding(dp(40), 0, 0, 0);
-        screen.addView(list, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.1f));
+        list.setPadding(dp(40), dp(12), dp(4), dp(12));
+        // Scrolls with the remote when the rows don't all fit; centred when they do.
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setVerticalFadingEdgeEnabled(true);
+        scroll.setFadingEdgeLength(dp(28));
+        scroll.setClipToPadding(false);
+        scroll.addView(list, new ScrollView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout right = new LinearLayout(this);
+        right.setOrientation(LinearLayout.VERTICAL);
+        right.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        doneBar = new LinearLayout(this);
+        doneBar.setOrientation(LinearLayout.VERTICAL);
+        doneBar.setPadding(dp(40), dp(10), dp(4), 0);
+        right.addView(doneBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        screen.addView(right, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.1f));
         setContentView(screen);
     }
 
@@ -89,10 +109,23 @@ public class SettingsActivity extends Activity {
     protected void onResume() {
         super.onResume();
         build();
+        if (Updates.dueForCheck(this)) {
+            new Thread(new Runnable() { @Override public void run() {
+                Updates.check(SettingsActivity.this);
+                runOnUiThread(new Runnable() { @Override public void run() {
+                    if (isFinishing()) return;
+                    build();
+                    if (Updates.shouldRemind(SettingsActivity.this)) showUpdate();
+                }});
+            }}, "HomeRedirectUpdate").start();
+        } else if (Updates.shouldRemind(this)) {
+            showUpdate();
+        }
     }
 
     private void build() {
         list.removeAllViews();
+        rows = list;
         final String target = Prefs.target(this);
         final String pkg = getPackageName();
         final String svc = pkg + "/" + RedirectService.class.getName();
@@ -139,6 +172,16 @@ public class SettingsActivity extends Activity {
             }});
         }
 
+        final String update = Updates.available(this);
+        if (update != null && Updates.enabled(this)) {
+            row("update", "Update to " + update, "Update", true, new Runnable() { public void run() { showUpdate(); } });
+        }
+        final boolean checking = Updates.enabled(this);
+        row("updatecheck", "Check for updates", checking ? "On" : "Off", false, new Runnable() { public void run() {
+            Prefs.get(SettingsActivity.this).edit().putBoolean(Updates.KEY_CHECK, !checking).apply();
+            build();
+        }});
+
         header("Setup");
         setup("Redirect service", a11y, null, null,
                 "adb shell settings put secure enabled_accessibility_services " + svc,
@@ -157,15 +200,29 @@ public class SettingsActivity extends Activity {
                         + "service again afterwards (or set up Auto-repair first).",
                 "adb shell pm grant " + pkg + " android.permission.READ_LOGS",
                 "adb shell am force-stop " + pkg);
+        if (Updates.enabled(this)) {
+            // Done with the remote: no computer needed.
+            Intent allow = Updates.allowIntent(this);
+            setup("Install updates", Updates.canInstall(this), allow,
+                    "Lets Home Redirect install its own updates. You'll still be asked to confirm each one."
+                            + (allow == null ? "\n\nOn the remote, go to:\n" + Updates.FIRE_PATH
+                            : Updates.fireTv()
+                            ? "\n\nSelect Fix, press Select on Install unknown apps, then press Select on "
+                                    + "Home Redirect to switch it on."
+                            : "\n\nSelect Fix and switch it on."));
+        }
         setup("Keep running", kept,
                 new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + pkg)), null,
                 "adb shell dumpsys deviceidle whitelist +" + pkg);
 
-        list.addView(new View(this), new LinearLayout.LayoutParams(1, dp(14)));
+        // Done sits below the list, always on screen.
+        doneBar.removeAllViews();
+        rows = doneBar;
         row("done", "Done", "", false, new Runnable() { public void run() {
             Toast.makeText(SettingsActivity.this, "Settings saved", Toast.LENGTH_SHORT).show();
             finish();
         }});
+        rows = list;
     }
 
     // ================================================================== actions
@@ -265,6 +322,10 @@ public class SettingsActivity extends Activity {
         if (fix != null) b.setPositiveButton("Fix", new DialogInterface.OnClickListener() {
             @Override public void onClick(DialogInterface d, int w) {
                 try {
+                    if (Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES.equals(fix.getAction())) {
+                        if (!Updates.openAllow(SettingsActivity.this)) throw new IllegalStateException();
+                        return;
+                    }
                     startActivity(fix);
                 } catch (Exception e) {
                     Toast.makeText(SettingsActivity.this,
@@ -273,6 +334,10 @@ public class SettingsActivity extends Activity {
             }
         });
         b.show();
+    }
+
+    private void showUpdate() {
+        Updates.prompt(this, new Runnable() { @Override public void run() { build(); } });
     }
 
     /** Step-by-step help for people who have never used ADB. */
@@ -348,11 +413,13 @@ public class SettingsActivity extends Activity {
             boolean canFix = fix != null && fix.resolveActivity(getPackageManager()) != null;
             StringBuilder m = new StringBuilder();
             if (note != null) m.append(note).append("\n\n");
-            m.append(canFix ? "Select Fix, or run these on a computer, one at a time:"
-                    : "Run these on a computer, one at a time:");
-            m.append("\n\nadb connect ").append(ipOrPlaceholder()).append(":5555");
-            for (String c : commands) m.append("\n\n").append(c);
-            alert(label, m.toString(), canFix ? fix : null, true);
+            if (commands.length > 0) {
+                m.append(canFix ? "Select Fix, or run these on a computer, one at a time:"
+                        : "Run these on a computer, one at a time:");
+                m.append("\n\nadb connect ").append(ipOrPlaceholder()).append(":5555");
+                for (String c : commands) m.append("\n\n").append(c);
+            }
+            alert(label, m.toString().trim(), canFix ? fix : null, commands.length > 0);
         }});
     }
 
@@ -387,7 +454,7 @@ public class SettingsActivity extends Activity {
         }});
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
         lp.topMargin = dp(3);
-        list.addView(r, lp);
+        rows.addView(r, lp);
         if (focusKey == null) focusKey = key;        // start on the first row
         if (key.equals(focusKey)) r.requestFocus();
     }
