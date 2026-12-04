@@ -12,6 +12,8 @@ import android.content.res.ColorStateList;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -24,6 +26,9 @@ import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 import android.widget.ProgressBar;
 
 import java.io.BufferedReader;
@@ -100,6 +105,12 @@ public class RedirectService extends AccessibilityService
     private boolean coverShown;
     private int keysIgnored;                        // remote presses swallowed under the cover
 
+    // update notice
+    private static final long NOTICE_TIME = 10000;
+    private LinearLayout notice;
+    private TextView noticeTitle;
+    private boolean noticeShown;
+
     // system log watcher
     private volatile boolean logRunning;
     private volatile Process logProcess;
@@ -109,6 +120,7 @@ public class RedirectService extends AccessibilityService
     @Override
     protected void onServiceConnected() {
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+        running = this;
         Prefs.get(this).registerOnSharedPreferenceChangeListener(this);
         IntentFilter f = new IntentFilter();
         f.addAction(Intent.ACTION_PACKAGE_ADDED);
@@ -124,11 +136,13 @@ public class RedirectService extends AccessibilityService
 
     @Override
     public void onDestroy() {
+        if (running == this) running = null;
         Prefs.get(this).unregisterOnSharedPreferenceChangeListener(this);
         try { unregisterReceiver(packagesChanged); } catch (Exception ignored) { }
         stopLogWatcher();
         main.removeCallbacksAndMessages(null);
         removeCover();
+        removeNotice();
         super.onDestroy();
     }
 
@@ -332,7 +346,123 @@ public class RedirectService extends AccessibilityService
 
     private final Runnable finishLater = new Runnable() { @Override public void run() {
         finishRedirect();
+        afterHome();
     }};
+
+    // ------------------------------------------------------------------ updates
+
+    /**
+     * Just landed on the launcher: a good moment (never mid-video) to check for an update,
+     * at most every few hours, and to mention it at most once a day.
+     */
+    private void afterHome() {
+        if (!Updates.enabled(this)) return;
+        if (Updates.dueForCheck(this)) {
+            new Thread(new Runnable() { @Override public void run() {
+                Updates.check(RedirectService.this);
+                main.post(remindUpdate);
+            }}, "HomeRedirectUpdate").start();
+        } else {
+            main.post(remindUpdate);
+        }
+    }
+
+    private final Runnable remindUpdate = new Runnable() { @Override public void run() {
+        if (redirecting || !Updates.shouldRemind(RedirectService.this)) return;
+        showNotice(Updates.available(RedirectService.this));
+    }};
+
+    /**
+     * A small card in the corner, like a TV notification: it doesn't take focus, so the
+     * launcher keeps working. While it's up, Play/Pause downloads and installs the update and
+     * Back dismisses it.
+     */
+    private void showNotice(String version) {
+        if (noticeShown || wm == null || version == null) return;
+        try {
+            float dp = getResources().getDisplayMetrics().density;
+            if (notice == null) {
+                notice = new LinearLayout(this);
+                notice.setOrientation(LinearLayout.HORIZONTAL);
+                notice.setGravity(Gravity.CENTER_VERTICAL);
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(Color.argb(235, 32, 32, 36));
+                bg.setCornerRadius(18 * dp);
+                notice.setBackground(bg);
+                notice.setPadding((int) (16 * dp), (int) (14 * dp), (int) (22 * dp), (int) (14 * dp));
+                notice.setElevation(8 * dp);
+
+                ImageView icon = new ImageView(this);
+                icon.setImageResource(R.drawable.icon);
+                LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams((int) (44 * dp), (int) (44 * dp));
+                ilp.rightMargin = (int) (14 * dp);
+                notice.addView(icon, ilp);
+
+                LinearLayout text = new LinearLayout(this);
+                text.setOrientation(LinearLayout.VERTICAL);
+                noticeTitle = new TextView(this);
+                noticeTitle.setTextColor(Color.WHITE);
+                noticeTitle.setTextSize(16);
+                noticeTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+                text.addView(noticeTitle);
+                // [play/pause] Update   [back] Dismiss
+                LinearLayout keys = new LinearLayout(this);
+                keys.setGravity(Gravity.CENTER_VERTICAL);
+                keys.setPadding(0, (int) (4 * dp), 0, 0);
+                int dim = Color.argb(200, 255, 255, 255);
+                addKey(keys, RemoteIcon.PLAY_PAUSE, "Update", dim, dp, 0);
+                addKey(keys, RemoteIcon.BACK, "Dismiss", dim, dp, (int) (18 * dp));
+                text.addView(keys);
+                notice.addView(text);
+            }
+            noticeTitle.setText("Home Redirect " + version + " is available");
+            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
+                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+                    PixelFormat.TRANSLUCENT);
+            lp.gravity = Gravity.BOTTOM | Gravity.END;
+            lp.x = (int) (48 * dp);
+            lp.y = (int) (40 * dp);
+            lp.windowAnimations = android.R.style.Animation_Toast;
+            wm.addView(notice, lp);
+            noticeShown = true;
+            Updates.dismissed(this);               // counts as today's reminder
+            filterKeys(true);                      // only to catch Play/Pause and Back
+            main.postDelayed(hideNotice, NOTICE_TIME);
+        } catch (Exception e) {
+            Log.w(TAG, "could not show the update notice", e);
+        }
+    }
+
+    private void addKey(LinearLayout row, int icon, String label, int colour, float dp, int gap) {
+        RemoteIcon i = new RemoteIcon(this, icon, colour);
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams((int) (17 * dp), (int) (17 * dp));
+        ilp.leftMargin = gap;
+        ilp.rightMargin = (int) (6 * dp);
+        row.addView(i, ilp);
+        TextView t = new TextView(this);
+        t.setTextColor(colour);
+        t.setTextSize(13);
+        t.setText(label);
+        row.addView(t);
+    }
+
+    private final Runnable hideNotice = new Runnable() { @Override public void run() {
+        removeNotice();
+    }};
+
+    private void removeNotice() {
+        main.removeCallbacks(hideNotice);
+        if (!noticeShown) return;
+        noticeShown = false;
+        if (!coverShown) filterKeys(false);
+        try {
+            wm.removeView(notice);
+        } catch (Exception ignored) {
+        }
+    }
 
     private final Runnable coverLimit = new Runnable() { @Override public void run() {
         if (redirecting) Log.i(TAG, "cover time limit reached");
@@ -353,6 +483,7 @@ public class RedirectService extends AccessibilityService
     // ------------------------------------------------------------------ cover
 
     private void showCover() {
+        removeNotice();
         if (coverShown || wm == null) return;
         try {
             if (cover == null) {
@@ -403,7 +534,7 @@ public class RedirectService extends AccessibilityService
     private void removeCover() {
         main.removeCallbacks(showLoader);
         if (!coverShown) return;
-        filterKeys(false);
+        if (!noticeShown) filterKeys(false);
         try {
             wm.removeViewImmediate(cover);
         } catch (Exception ignored) {
@@ -432,6 +563,22 @@ public class RedirectService extends AccessibilityService
 
     @Override
     protected boolean onKeyEvent(KeyEvent e) {
+        if (noticeShown && !coverShown) {
+            switch (e.getKeyCode()) {
+                case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+                case KeyEvent.KEYCODE_MEDIA_PLAY:
+                    if (e.getAction() == KeyEvent.ACTION_UP) {
+                        removeNotice();
+                        Updates.install(this);
+                    }
+                    return true;
+                case KeyEvent.KEYCODE_BACK:
+                    if (e.getAction() == KeyEvent.ACTION_UP) removeNotice();
+                    return true;
+                default:
+                    return false;                  // everything else goes to the launcher
+            }
+        }
         if (!coverShown) return false;
         switch (e.getKeyCode()) {
             case KeyEvent.KEYCODE_HOME:            // let the system handle these as normal
@@ -447,6 +594,60 @@ public class RedirectService extends AccessibilityService
                 return true;                       // swallow: the screen is covered
         }
     }
+
+    // ------------------------------------------------------------------ settings helper
+
+    private static volatile RedirectService running;
+    private String highlightLabel;
+    private String highlightIn;                     // the Settings app's package
+    private long highlightUntil;
+
+    /**
+     * Move the remote's highlight onto an app in a Settings list (Home Redirect under Install
+     * unknown apps), so one press of Select switches it. Fire OS opens the page before that
+     * list, so this keeps watching for a while until the user opens it. Only highlights:
+     * switching it on is always the user's choice.
+     */
+    static void highlightInSettings(final String label, final String settingsPkg) {
+        final RedirectService s = running;
+        if (s == null) return;
+        s.main.post(new Runnable() { @Override public void run() {
+            s.highlightLabel = label;
+            s.highlightIn = settingsPkg;
+            s.highlightUntil = SystemClock.uptimeMillis() + 30000;   // time to open the list
+            s.main.removeCallbacks(s.highlight);
+            s.main.postDelayed(s.highlight, 400);
+        }});
+    }
+
+    private final Runnable highlight = new Runnable() { @Override public void run() {
+        if (highlightLabel == null) return;
+        if (SystemClock.uptimeMillis() > highlightUntil) { highlightLabel = null; return; }
+        try {
+            AccessibilityNodeInfo root = getRootInActiveWindow();
+            String pkg = root == null ? null : str(root.getPackageName());
+            if (pkg != null && !pkg.equals(highlightIn) && !pkg.equals(getPackageName())) {
+                highlightLabel = null;              // left Settings: stop looking
+                return;
+            }
+            if (pkg != null && pkg.equals(highlightIn)) {
+                List<AccessibilityNodeInfo> found = root.findAccessibilityNodeInfosByText(highlightLabel);
+                for (AccessibilityNodeInfo n : found) {
+                    if (!highlightLabel.contentEquals(n.getText() == null ? "" : n.getText())) continue;
+                    AccessibilityNodeInfo row = n;
+                    while (row != null && !row.isFocusable()) row = row.getParent();
+                    if (row == null) continue;
+                    if (row.isFocused() || row.performAction(AccessibilityNodeInfo.ACTION_FOCUS)) {
+                        Log.i(TAG, "highlighted " + highlightLabel + " in " + root.getPackageName());
+                        highlightLabel = null;
+                        return;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        main.postDelayed(this, 300);                // page still loading: look again shortly
+    }};
 
     // ------------------------------------------------------------------ helpers
 
