@@ -4,6 +4,14 @@ Make the Home button on a Fire TV open **your** launcher (Monet, Projectivy, FLa
 
 Fire OS ignores the "default home app" setting, so a third-party launcher normally only shows when you open it yourself. Home Redirect watches for Amazon's home screen coming up and sends you straight to your launcher instead, behind a black screen (with an optional loading animation) so you don't see the Amazon home flash past.
 
+## Get it
+
+> **Downloader code: `7857609`**
+>
+> On your Fire TV, open the **Downloader** app and enter **7857609** to install the latest version. Or download `home-redirect.apk` from [Releases](../../releases).
+>
+> After installing, there's a one-time [setup](#setup) from a computer.
+
 ## Features
 
 - Works with any launcher: pick it from a list on the TV.
