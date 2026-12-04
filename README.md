@@ -14,6 +14,7 @@ Fire OS ignores the "default home app" setting, so a third-party launcher normal
 - Ignores remote presses during the black screen, so pressing OK can't open something on the hidden Amazon home.
 - Covers Back-to-home and waking from sleep, not just the Home button.
 - Repairs itself: once Auto-repair is set up, opening the app switches the redirect back on if Android turned it off.
+- Unlocks your launcher's extra features: launchers like Monet use their own accessibility service for things like an app switcher or a dock, which Fire TV hides. Home Redirect can switch it on for you (and keep it on with Auto-repair).
 - Small (under 40 KB), no internet access, no tracking, no extra libraries.
 
 ## Setup
@@ -68,6 +69,8 @@ In every command, replace `YOUR-FIRE-TV-IP` with your Fire TV's IP address (for 
    ```
 
 8. **Open Home Redirect** from your apps, choose your launcher, and press Home.
+
+**Optional: your launcher's extra features.** If your launcher has its own accessibility service (Monet, for example, uses one for its app switcher and dock), Home Redirect shows a **<launcher> features** switch. With Auto-repair set up, switch it on there and it stays on. Without Auto-repair, selecting it shows the ADB commands to run, already filled in so your other services stay on.
 
 The settings screen ticks off each step as it's done. Anything still missing shows **Set up**, and selecting it shows the commands, already filled in with your Fire TV's IP address.
 

@@ -1,22 +1,26 @@
 package app.homeredirect.tv;
 
 import android.content.BroadcastReceiver;
+import android.content.ComponentName;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.provider.Settings;
-import android.text.TextUtils;
 import android.util.Log;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
- * Switches the redirect service back on by itself.
+ * Switches accessibility services on by itself: Home Redirect's own, and (if the user turned
+ * it on) the chosen launcher's, which powers launcher features such as an app switcher.
  *
  * Android turns an accessibility service off when its app is force-stopped, and Fire OS
  * hides third-party services from its menus, so normally the only way back is ADB. With
  * WRITE_SECURE_SETTINGS (granted once over ADB, kept until the app is uninstalled) the app
- * can switch its own service back on: when Home Redirect is opened, at start-up and after
- * an update.
+ * can edit the list itself: when Home Redirect is opened, at start-up and after an update.
+ * Other services in the list are always kept.
  */
 public class Repair extends BroadcastReceiver {
 
@@ -26,45 +30,85 @@ public class Repair extends BroadcastReceiver {
     @Override
     public void onReceive(Context c, Intent i) {
         ensureServiceOn(c);
+        ensureLauncherServiceOn(c);
+    }
+
+    static ComponentName mine(Context c) {
+        return new ComponentName(c.getPackageName(), RedirectService.class.getName());
     }
 
     static String component(Context c) {
-        return c.getPackageName() + "/" + RedirectService.class.getName();
+        return mine(c).flattenToString();
     }
 
     static boolean allowed(Context c) {
         return c.checkSelfPermission(PERMISSION) == PackageManager.PERMISSION_GRANTED;
     }
 
-    static boolean serviceOn(Context c) {
+    /** The accessibility services that are switched on, as written in the setting. */
+    static List<String> enabled(Context c) {
         String on = Settings.Secure.getString(c.getContentResolver(),
                 Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
-        if (on == null) return false;
-        String shortName = c.getPackageName() + "/.RedirectService";
-        for (String s : on.split(":")) {
-            if (s.equals(component(c)) || s.equals(shortName)) return true;
+        List<String> out = new ArrayList<>();
+        if (on == null) return out;
+        for (String s : on.split(":")) if (!s.isEmpty()) out.add(s);
+        return out;
+    }
+
+    /** True if the service is in the list (in either its short or full spelling). */
+    static boolean isOn(Context c, ComponentName svc) {
+        for (String s : enabled(c)) {
+            if (svc.equals(ComponentName.unflattenFromString(s))) return true;
         }
         return false;
     }
 
+    static boolean serviceOn(Context c) {
+        return isOn(c, mine(c));
+    }
+
+    /** Switch a service on or off, keeping every other service as it is. */
+    static boolean set(Context c, ComponentName svc, boolean on) {
+        if (!allowed(c)) return false;
+        try {
+            List<String> list = new ArrayList<>();
+            for (String s : enabled(c)) {
+                if (!svc.equals(ComponentName.unflattenFromString(s))) list.add(s);
+            }
+            if (on) list.add(svc.flattenToString());
+            ContentResolver r = c.getContentResolver();
+            Settings.Secure.putString(r, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, join(list));
+            if (on) Settings.Secure.putInt(r, Settings.Secure.ACCESSIBILITY_ENABLED, 1);
+            Log.i(RedirectService.TAG, "switched " + svc.flattenToShortString() + (on ? " on" : " off"));
+        } catch (Exception e) {
+            Log.w(RedirectService.TAG, "could not change " + svc.flattenToShortString(), e);
+        }
+        return isOn(c, svc) == on;
+    }
+
     /**
-     * Makes sure the redirect service is on, switching it on if needed and allowed. Other
-     * accessibility services that are already on are kept. Returns true if it's on.
+     * Makes sure the redirect service is on, switching it on if needed and allowed.
+     * Returns true if it's on.
      */
     static boolean ensureServiceOn(Context c) {
         if (serviceOn(c)) return true;
-        if (!allowed(c)) return false;
-        try {
-            ContentResolver r = c.getContentResolver();
-            String on = Settings.Secure.getString(r, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
-            String mine = component(c);
-            Settings.Secure.putString(r, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
-                    TextUtils.isEmpty(on) ? mine : on + ":" + mine);
-            Settings.Secure.putInt(r, Settings.Secure.ACCESSIBILITY_ENABLED, 1);
-            Log.i(RedirectService.TAG, "switched the redirect service back on");
-        } catch (Exception e) {
-            Log.w(RedirectService.TAG, "could not switch the redirect service on", e);
-        }
+        set(c, mine(c), true);
         return serviceOn(c);
+    }
+
+    /** If the user turned on the launcher's features, keep its service on too. */
+    static void ensureLauncherServiceOn(Context c) {
+        if (!Prefs.launcherFeatures(c)) return;
+        ComponentName svc = Launchers.accessibilityService(c, Prefs.target(c));
+        if (svc != null && !isOn(c, svc)) set(c, svc, true);
+    }
+
+    static String join(List<String> list) {
+        StringBuilder b = new StringBuilder();
+        for (String s : list) {
+            if (b.length() > 0) b.append(':');
+            b.append(s);
+        }
+        return b.toString();
     }
 }

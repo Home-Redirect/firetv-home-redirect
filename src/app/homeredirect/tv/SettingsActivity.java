@@ -2,6 +2,7 @@ package app.homeredirect.tv;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ComponentName;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -102,6 +103,7 @@ public class SettingsActivity extends Activity {
         // Switch the redirect service back on by itself if it was turned off (needs Auto-repair).
         boolean wasOn = Repair.serviceOn(this);
         boolean a11y = Repair.ensureServiceOn(this);
+        Repair.ensureLauncherServiceOn(this);
         if (a11y && !wasOn) Toast.makeText(this, "Redirect service switched back on", Toast.LENGTH_SHORT).show();
         boolean repair = Repair.allowed(this);
         boolean bg = Settings.canDrawOverlays(this);
@@ -124,6 +126,16 @@ public class SettingsActivity extends Activity {
             Prefs.get(SettingsActivity.this).edit().putString(Prefs.KEY_LOADER, nextLoader).apply();
             build();
         }});
+
+        // The launcher's own accessibility service (app switcher, dock and so on), if it has one.
+        final ComponentName extra = Launchers.accessibilityService(this, target);
+        if (extra != null) {
+            final boolean extraOn = Repair.isOn(this, extra);
+            final String name = launcher;
+            row("features", name + " features", extraOn ? "On" : "Off", false, new Runnable() { public void run() {
+                launcherFeatures(name, extra, !extraOn);
+            }});
+        }
 
         header("Setup");
         setup("Redirect service", a11y, null, null,
@@ -181,6 +193,38 @@ public class SettingsActivity extends Activity {
                     }
                 })
                 .show();
+    }
+
+    /**
+     * Switch the launcher's own accessibility service on or off. With Auto-repair this is done
+     * here and kept on; without it, show the ADB commands, already including every service
+     * that's on now so nothing else gets switched off.
+     */
+    private void launcherFeatures(String name, ComponentName svc, boolean on) {
+        Prefs.get(this).edit().putBoolean(Prefs.KEY_LAUNCHER_FEATURES, on).apply();
+        if (Repair.allowed(this)) {
+            if (Repair.set(this, svc, on) && on) {
+                Toast.makeText(this, name + "'s extra features are on. Set them up in " + name + "'s settings.",
+                        Toast.LENGTH_LONG).show();
+            }
+            build();
+            return;
+        }
+        java.util.List<String> list = new java.util.ArrayList<>();
+        for (String s : Repair.enabled(this)) {
+            if (!svc.equals(ComponentName.unflattenFromString(s))) list.add(s);
+        }
+        if (on) list.add(svc.flattenToString());
+        String cmds = "\n\nadb connect " + ipOrPlaceholder() + ":5555"
+                + "\n\nadb shell settings put secure enabled_accessibility_services " + Repair.join(list)
+                + (on ? "\n\nadb shell settings put secure accessibility_enabled 1" : "");
+        alert(name + " features",
+                (on ? name + " has extra features, such as an app switcher or a dock, that need its own "
+                        + "accessibility service. Fire TV hides that switch, so run these on a computer, one at a time:"
+                        : "Run these on a computer, one at a time, to switch " + name + "'s service off:")
+                        + cmds + "\n\nThe command keeps Home Redirect and any other services on. Set up "
+                        + "Auto-repair and you can switch this from here instead.",
+                null, true);
     }
 
     private void alert(String title, String message, final Intent fix, boolean adbHelp) {
