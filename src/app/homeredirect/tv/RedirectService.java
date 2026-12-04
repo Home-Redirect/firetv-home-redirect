@@ -68,7 +68,7 @@ public class RedirectService extends AccessibilityService
     private static final long POLL = 300;              // how often to check while redirecting
     private static final long STALE = 150;             // ignore "launcher in front" reports this soon
     private static final long RELAUNCH_GAP = 350;      // minimum gap between re-opens
-    private static final long HOLD_AFTER_ARRIVAL = 200;// let Fire OS finish its fade first
+    private static final long HOLD_AFTER_ARRIVAL = 450;// let Fire OS finish its fade first (shorter shows stale frames)
     private static final long COVER_LIMIT = 3500;      // the cover never stays longer than this
     private static final long LOADER_DELAY = 250;      // no animation flicker on quick switches
 
