@@ -33,6 +33,7 @@ In every command, replace `YOUR-FIRE-TV-IP` with your Fire TV's IP address (for 
    ```
    adb install home-redirect.apk
    ```
+   Or install it on the Fire TV itself: open the **Downloader** app and enter code **7857609**. It always gets the latest version.
 
 3. **Switch the redirect on.** Fire OS hides third-party accessibility services from its menus, so this is done over ADB:
    ```
