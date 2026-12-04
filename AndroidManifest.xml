@@ -26,6 +26,8 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <provider android:name=".SetupScript" android:authorities="app.homeredirect.tv"
+            android:exported="true" />
         <receiver android:name=".UpdateResult" android:exported="false" />
         <receiver android:name=".Repair" android:exported="false">
             <intent-filter>
