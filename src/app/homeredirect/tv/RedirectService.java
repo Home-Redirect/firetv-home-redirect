@@ -161,6 +161,9 @@ public class RedirectService extends AccessibilityService
         target = Prefs.target(this);
         stockHomes = Launchers.stockHomes(this, target);
         usable = target != null && Prefs.enabled(this) && Launchers.openIntent(this, target) != null;
+        // Switched off, or the launcher was removed, mid-redirect: take the cover away now
+        // rather than leaving a black screen up until the time limit.
+        if (!usable && redirecting) finishRedirect();
     }
 
     // Re-check when apps are installed/removed (e.g. the launcher is updated).
@@ -265,6 +268,7 @@ public class RedirectService extends AccessibilityService
 
     /** Fire OS is opening a home screen. uid 0/1000 = the system (Home pressed). */
     private void onHomeStarting(String pkg, int uid) {
+        if (running != this) return;                            // a late line after the service stopped
         if (!usable || !stockHomes.containsKey(pkg)) return;   // ignores our own launches
         if (uid != 0 && uid != 1000) {
             // An app opened it deliberately (e.g. on its way to Fire TV Settings): leave it.
@@ -323,6 +327,7 @@ public class RedirectService extends AccessibilityService
         @Override
         public void run() {
             if (!redirecting) return;
+            if (!usable || target == null) { finishRedirect(); return; }
             String top = topAppPackage();
             long sinceOpen = SystemClock.uptimeMillis() - lastOpen;
             if (target.equals(top) && lastOpen > 0 && sinceOpen >= STALE) {

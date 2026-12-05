@@ -34,7 +34,7 @@ You can switch ADB debugging off again afterwards if you like. Home Redirect kee
 - Covers Back-to-home and waking from sleep, not just the Home button.
 - Repairs itself: opening the app switches the redirect back on if Android turned it off.
 - Unlocks your launcher's extra features: launchers like Monet use their own accessibility service for things like an app switcher or a dock, which Fire TV hides. Home Redirect can switch it on for you and keep it on.
-- Updates itself: when a new version is out, a small card appears in the corner after you press Home, never during a video. Press ⏯ to download and install it, or ↩ to dismiss it for a day. You can also update from the settings screen, or switch update checks off.
+- Updates itself: when a new version is out, a small card appears in the corner after you press Home, never during a video. Press ⏯ to download and install it, or ↩ to dismiss it for a day. You can also check and update from the settings screen (**Check now**), or switch update checks off.
 - Small (about 50 KB), no tracking, no extra libraries.
 
 ## Setup in more detail

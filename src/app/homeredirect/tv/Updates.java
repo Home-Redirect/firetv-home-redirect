@@ -77,8 +77,11 @@ final class Updates {
         Prefs.get(c).edit().putLong(KEY_DISMISSED, System.currentTimeMillis()).apply();
     }
 
-    /** Asks GitHub for the latest release. Call off the main thread. */
-    static void check(Context c) {
+    /** When GitHub last answered a check (0 if never). */
+    static long lastChecked(Context c) { return Prefs.get(c).getLong(KEY_CHECKED, 0); }
+
+    /** Asks GitHub for the latest release. Call off the main thread. True if it answered. */
+    static boolean check(Context c) {
         HttpURLConnection http = null;
         try {
             http = (HttpURLConnection) new URL(LATEST).openConnection();
@@ -87,18 +90,29 @@ final class Updates {
             http.setRequestProperty("Accept", "application/vnd.github+json");
             http.setRequestProperty("User-Agent", "HomeRedirect/" + current(c));
             SharedPreferences.Editor e = Prefs.get(c).edit().putLong(KEY_CHECKED, System.currentTimeMillis());
+            boolean ok = false;
             if (http.getResponseCode() == 200) {
                 StringBuilder b = new StringBuilder();
                 BufferedReader r = new BufferedReader(new InputStreamReader(http.getInputStream(), "UTF-8"));
-                String line;
-                while ((line = r.readLine()) != null && b.length() < 200000) b.append(line);
-                r.close();
+                try {
+                    String line;
+                    while ((line = r.readLine()) != null && b.length() < 200000) b.append(line);
+                } finally {
+                    r.close();
+                }
                 Matcher m = TAG.matcher(b);
-                if (m.find()) e.putString(KEY_LATEST, m.group(1));
+                if (m.find()) {
+                    e.putString(KEY_LATEST, m.group(1));
+                    ok = true;
+                }
+            } else {
+                Log.i(RedirectService.TAG, "update check: HTTP " + http.getResponseCode());
             }
             e.apply();
+            return ok;
         } catch (Exception ex) {
             Log.i(RedirectService.TAG, "update check failed: " + ex.getMessage());
+            return false;
         } finally {
             if (http != null) http.disconnect();
         }
@@ -202,6 +216,9 @@ final class Updates {
     private static String download(Context c) {
         PackageInstaller pi = c.getPackageManager().getPackageInstaller();
         HttpURLConnection http = null;
+        InputStream in = null;
+        OutputStream out = null;
+        PackageInstaller.Session session = null;
         int id = -1;
         try {
             http = (HttpURLConnection) new URL(APK).openConnection();
@@ -213,9 +230,9 @@ final class Updates {
                     new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
             sp.setAppPackageName(c.getPackageName());
             id = pi.createSession(sp);
-            PackageInstaller.Session session = pi.openSession(id);
-            InputStream in = http.getInputStream();
-            OutputStream out = session.openWrite("home-redirect.apk", 0, -1);
+            session = pi.openSession(id);
+            in = http.getInputStream();
+            out = session.openWrite("home-redirect.apk", 0, -1);
             byte[] buf = new byte[16384];
             int n;
             long total = 0;
@@ -226,16 +243,20 @@ final class Updates {
             }
             session.fsync(out);
             out.close();
-            in.close();
+            out = null;
             PendingIntent done = PendingIntent.getBroadcast(c, id,
                     new Intent(c, UpdateResult.class), PendingIntent.FLAG_UPDATE_CURRENT);
             session.commit(done.getIntentSender());
-            session.close();
+            id = -1;                                // committed: no longer ours to abandon
             return null;
         } catch (Exception e) {
-            if (id != -1) try { pi.abandonSession(id); } catch (Exception ignored) { }
             return String.valueOf(e);
         } finally {
+            // Close everything, even after a failed download, so nothing is left open.
+            if (out != null) try { out.close(); } catch (Exception ignored) { }
+            if (in != null) try { in.close(); } catch (Exception ignored) { }
+            if (session != null) try { session.close(); } catch (Exception ignored) { }
+            if (id != -1) try { pi.abandonSession(id); } catch (Exception ignored) { }
             if (http != null) http.disconnect();
         }
     }
