@@ -9,7 +9,6 @@ import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.net.Uri;
 import android.os.Bundle;
 import android.os.PowerManager;
 import android.provider.Settings;
@@ -53,6 +52,7 @@ public class SettingsActivity extends Activity {
     private LinearLayout doneBar;                   // holds Done, pinned under the list
     private LinearLayout rows;                      // where row() adds to
     private String focusKey;
+    private boolean checkingNow;                    // a Check now is in progress
 
     @Override
     protected void onCreate(Bundle b) {
@@ -78,6 +78,12 @@ public class SettingsActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         nlp.topMargin = dp(22);
         name.setLayoutParams(nlp);
+        TextView version = text(side, "Version " + Updates.current(this), 14, DIM, REGULAR);
+        version.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        vlp.topMargin = dp(8);
+        version.setLayoutParams(vlp);
         screen.addView(side, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.9f));
 
         // Right: the list.
@@ -114,7 +120,7 @@ public class SettingsActivity extends Activity {
             new Thread(new Runnable() { @Override public void run() {
                 Updates.check(SettingsActivity.this);
                 runOnUiThread(new Runnable() { @Override public void run() {
-                    if (isFinishing()) return;
+                    if (isFinishing() || isDestroyed()) return;
                     build();
                     if (Updates.shouldRemind(SettingsActivity.this)) showUpdate();
                 }});
@@ -182,6 +188,12 @@ public class SettingsActivity extends Activity {
             Prefs.get(SettingsActivity.this).edit().putBoolean(Updates.KEY_CHECK, !checking).apply();
             build();
         }});
+        if (checking && update == null) {
+            row("checknow", "Check now", checkingNow ? "Checking\u2026"
+                    : Updates.lastChecked(this) > 0 ? "Up to date" : "", false, new Runnable() { public void run() {
+                checkNow();
+            }});
+        }
 
         // Setup: a single tick line once everything's done, so the screen fits without scrolling.
         // Until then, one row and one short command for everything that needs a computer.
@@ -251,11 +263,6 @@ public class SettingsActivity extends Activity {
     }
 
     /**
-     * Switch the launcher's own accessibility service on or off. With Auto-repair this is done
-     * here and kept on; without it, show the ADB commands, already including every service
-     * that's on now so nothing else gets switched off.
-     */
-    /**
      * The launcher's own service can bring the launcher back by itself, so switching the
      * redirect off pauses it too (it can still be switched back on in its own row), and
      * switching the redirect on again restores it.
@@ -281,6 +288,11 @@ public class SettingsActivity extends Activity {
         }
     }
 
+    /**
+     * Switch the launcher's own accessibility service on or off. With Auto-repair this is done
+     * here and kept on; without it, show the ADB commands, already including every service
+     * that's on now so nothing else gets switched off.
+     */
     private void launcherFeatures(String name, ComponentName svc, boolean on) {
         Prefs.get(this).edit().putBoolean(Prefs.KEY_LAUNCHER_FEATURES, on)
                 .putBoolean(Prefs.KEY_FEATURES_PAUSED, false).apply();
@@ -332,6 +344,30 @@ public class SettingsActivity extends Activity {
 
     private void showUpdate() {
         Updates.prompt(this, new Runnable() { @Override public void run() { build(); } });
+    }
+
+    /** Ask GitHub straight away instead of waiting for the next automatic check. */
+    private void checkNow() {
+        if (checkingNow) return;
+        checkingNow = true;
+        build();
+        new Thread(new Runnable() { @Override public void run() {
+            final boolean ok = Updates.check(SettingsActivity.this);
+            runOnUiThread(new Runnable() { @Override public void run() {
+                checkingNow = false;
+                if (isFinishing() || isDestroyed()) return;
+                build();
+                if (Updates.available(SettingsActivity.this) != null) {
+                    focusKey = "update";            // Check now is replaced by the Update row
+                    build();
+                    showUpdate();
+                } else {
+                    Toast.makeText(SettingsActivity.this, ok ? "Home Redirect is up to date"
+                            : "Couldn't check for updates. Check the internet connection and try again.",
+                            Toast.LENGTH_LONG).show();
+                }
+            }});
+        }}, "HomeRedirectUpdate").start();
     }
 
     /** Step-by-step help for people who have never used ADB. */

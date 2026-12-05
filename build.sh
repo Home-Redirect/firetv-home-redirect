@@ -7,7 +7,7 @@ ANDROID_JAR="${ANDROID_JAR:-$HOME/android-30/android.jar}"
 DX="$(command -v dalvik-exchange || command -v dx)"
 rm -rf build && mkdir -p build/gen build/classes
 aapt package -f -m -J build/gen -M AndroidManifest.xml -S res -I "$ANDROID_JAR" -F build/unsigned.apk
-javac --release 8 -g:none -Xlint:-options -classpath "$ANDROID_JAR" -d build/classes $(find src build/gen -name "*.java")
+javac --release 8 -encoding UTF-8 -g:none -Xlint:-options -classpath "$ANDROID_JAR" -d build/classes $(find src build/gen -name "*.java")
 "$DX" --dex --no-locals --output=build/classes.dex build/classes
 (cd build && aapt add unsigned.apk classes.dex >/dev/null)
 zipalign -f 4 build/unsigned.apk build/aligned.apk
