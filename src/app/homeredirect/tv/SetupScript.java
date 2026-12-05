@@ -25,14 +25,17 @@ public class SetupScript extends ContentProvider {
                 "pm grant " + pkg + " android.permission.READ_LOGS",               // fast Home detection
                 "appops set " + pkg + " SYSTEM_ALERT_WINDOW allow",                // open in background
                 "dumpsys deviceidle whitelist +" + pkg,                            // keep running
+                "appops set " + pkg + " REQUEST_INSTALL_PACKAGES allow",           // install updates
         };
     }
 
     static String script(String pkg) {
         StringBuilder sh = new StringBuilder();
         for (String step : steps(pkg)) sh.append(step).append(" >/dev/null\n");
-        sh.append("echo 'Done. Now open Home Redirect on your TV.'\n");
         sh.append("am force-stop ").append(pkg).append('\n');   // so the new permissions apply
+        // Reopen it on the TV: Auto-repair then switches the redirect on straight away.
+        sh.append("am start -n ").append(pkg).append("/.SettingsActivity >/dev/null 2>&1\n");
+        sh.append("echo 'Done. Home Redirect is opening on your TV.'\n");
         return sh.toString();
     }
 

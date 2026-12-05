@@ -126,6 +126,7 @@ public class SettingsActivity extends Activity {
     private void build() {
         list.removeAllViews();
         rows = list;
+        autoPickLauncher();
         final String target = Prefs.target(this);
         final String pkg = getPackageName();
         final boolean on = Prefs.enabled(this);
@@ -196,8 +197,9 @@ public class SettingsActivity extends Activity {
                 computerSetup();
             }});
         }
-        if (Updates.enabled(this)) {
-            // Done with the remote: no computer needed.
+        // The setup command also allows installing updates; this row is for anyone who set up
+        // before it did, and can be done with the remote.
+        if (Updates.enabled(this) && computerDone) {
             Intent allow = Updates.allowIntent(this);
             setup("Install updates", Updates.canInstall(this), allow,
                     "Lets Home Redirect install its own updates. You'll still be asked to confirm each one."
@@ -360,12 +362,23 @@ public class SettingsActivity extends Activity {
                 null, false);
     }
 
+    /** If nothing's chosen yet and only one launcher is installed, choose it. */
+    private void autoPickLauncher() {
+        if (Prefs.target(this) != null) return;
+        List<String> choices = Launchers.choices(this);
+        if (choices.size() == 1) {
+            Prefs.get(this).edit().putString(Prefs.KEY_TARGET, choices.get(0)).apply();
+            Toast.makeText(this, Launchers.label(this, choices.get(0)) + " chosen as your launcher",
+                    Toast.LENGTH_LONG).show();
+        }
+    }
+
     private void computerSetup() {
         codeDialog("Set up with a computer",
                 "Fire OS only allows this from a computer, and only once. On a computer on the same "
                         + "Wi-Fi, run these two commands:",
                 new String[]{"adb connect " + ipOrPlaceholder() + ":5555", SetupScript.COMMAND},
-                "Home Redirect closes. Open it again and it finishes setting itself up.");
+                "Home Redirect restarts by itself and finishes setting up.");
     }
 
     /** A popup with commands in a left-aligned code box, so they're easy to read and type. */
