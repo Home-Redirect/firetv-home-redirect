@@ -15,6 +15,7 @@ Fire OS ignores the "default home app" setting, so a third-party launcher normal
 ## Features
 
 - Works with any launcher. Install the launchers you want (you can have several), then choose in Home Redirect which one the Home button opens. You can switch between them at any time. Home Redirect doesn't download or include any launchers.
+- Only the Home button is redirected. Fire TV Settings (from your launcher or the remote's Settings button) and the quick menu (hold Home) work as normal.
 - Fast: with log access granted (see setup), it reacts the instant Home is pressed, before Amazon's home screen is drawn.
 - Leaves Fire TV Settings alone. Settings lives inside Amazon's launcher, but only Amazon's actual home screen triggers a redirect.
 - Handles slow-closing apps (video players, YouTube clients) without flashing the app you just left.
