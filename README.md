@@ -92,7 +92,7 @@ If your launcher has its own accessibility service (Monet, for example, uses one
 
 ### The settings screen
 
-Each setup item shows a tick once it's done. If anything is missing, a **Set up with a computer** row shows the two commands, already filled in with your Fire TV's IP address, and a **New to ADB?** button with first-time help.
+Once everything is set up, it shows **Setup complete ✓**. If anything is missing, a **Set up with a computer** row shows the two commands, already filled in with your Fire TV's IP address, and a **New to ADB?** button with first-time help.
 
 ## What you'll see
 
@@ -108,7 +108,7 @@ Pressing Home shows a short black screen, then your launcher. That black moment 
 
 ## Troubleshooting
 
-- **Home still goes to Amazon:** open Home Redirect and check every setup item has a tick.
+- **Home still goes to Amazon:** open Home Redirect and check it says **Setup complete**.
 - **It stopped working after a while, or after the app was force-closed:** Android switches the redirect off when the app is force-closed, and Fire OS sometimes does so after an update. Just open Home Redirect and Auto-repair switches it back on. If it doesn't, run the setup command again.
 - **A launcher's first-time setup sends you to Settings > Applications:** some launchers (Projectivy, for example) ask for notification access, which Fire TV doesn't let apps grant. Press Back to carry on with the launcher's setup. To grant it anyway, find the launcher's listener with `adb shell cmd package query-services --components -a android.service.notification.NotificationListenerService` and switch it on with `adb shell cmd notification allow_listener <that line>`.
 - **Home goes back to your launcher even with the redirect off:** your launcher's own service is bringing it back. Switching **Redirect Home button** off pauses it automatically; if you've switched **<launcher> features** back on, switch it off too.
