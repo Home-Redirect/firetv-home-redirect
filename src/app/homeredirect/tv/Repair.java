@@ -37,9 +37,6 @@ public class Repair extends BroadcastReceiver {
         return new ComponentName(c.getPackageName(), RedirectService.class.getName());
     }
 
-    static String component(Context c) {
-        return mine(c).flattenToString();
-    }
 
     static boolean allowed(Context c) {
         return c.checkSelfPermission(PERMISSION) == PackageManager.PERMISSION_GRANTED;

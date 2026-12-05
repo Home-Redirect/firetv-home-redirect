@@ -26,6 +26,7 @@ import android.widget.Toast;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
@@ -182,26 +183,26 @@ public class SettingsActivity extends Activity {
             build();
         }});
 
-        header("Setup");
-        // Everything that needs a computer is one row and one short command until it's done;
-        // then each item shows its own tick.
+        // Setup: a single tick line once everything's done, so the screen fits without scrolling.
+        // Until then, one row and one short command for everything that needs a computer.
         boolean computerDone = a11y && bg && repair && logs && kept;
-        if (computerDone) {
-            setup("Redirect service", true, null, null);
-            setup("Open in background", true, null, null);
-            setup("Auto-repair", true, null, null);
-            setup("Fast Home detection", true, null, null);
-            setup("Keep running", true, null, null);
+        boolean installOk = !Updates.enabled(this) || Updates.canInstall(this);
+        if (computerDone && installOk) {
+            list.addView(new View(this), new LinearLayout.LayoutParams(1, dp(14)));
+            setup("Setup complete", true, null, null);
         } else {
+            header("Setup");
+        }
+        if (!computerDone) {
             row("setup:computer", "Set up with a computer", "Set up", true, new Runnable() { public void run() {
                 computerSetup();
             }});
         }
         // The setup command also allows installing updates; this row is for anyone who set up
         // before it did, and can be done with the remote.
-        if (Updates.enabled(this) && computerDone) {
+        if (computerDone && !installOk) {
             Intent allow = Updates.allowIntent(this);
-            setup("Install updates", Updates.canInstall(this), allow,
+            setup("Install updates", false, allow,
                     "Lets Home Redirect install its own updates. You'll still be asked to confirm each one."
                             + (allow == null ? "\n\nOn the remote, go to:\n" + Updates.FIRE_PATH
                             : Updates.fireTv()
@@ -226,7 +227,7 @@ public class SettingsActivity extends Activity {
         final List<String> choices = Launchers.choices(this);
         if (choices.isEmpty()) {
             alert("No launchers installed",
-                    "Install a launcher such as Monet, Projectivy or FLauncher, then come back here.", null, false);
+                    "Install a launcher such as Monet, Projectivy or FLauncher, then come back here.", null);
             return;
         }
         String[] names = new String[choices.size()];
@@ -291,29 +292,27 @@ public class SettingsActivity extends Activity {
             build();
             return;
         }
-        java.util.List<String> list = new java.util.ArrayList<>();
+        List<String> list = new ArrayList<>();
         for (String s : Repair.enabled(this)) {
             if (!svc.equals(ComponentName.unflattenFromString(s))) list.add(s);
         }
         if (on) list.add(svc.flattenToString());
-        String cmds = "\n\nadb connect " + ipOrPlaceholder() + ":5555"
-                + "\n\nadb shell settings put secure enabled_accessibility_services " + Repair.join(list)
-                + (on ? "\n\nadb shell settings put secure accessibility_enabled 1" : "");
-        alert(name + " features",
+        List<String> cmds = new ArrayList<>();
+        cmds.add("adb connect " + ipOrPlaceholder() + ":5555");
+        cmds.add("adb shell settings put secure enabled_accessibility_services " + Repair.join(list));
+        if (on) cmds.add("adb shell settings put secure accessibility_enabled 1");
+        codeDialog(name + " features",
                 (on ? name + " has extra features, such as an app switcher or a dock, that need its own "
-                        + "accessibility service. Fire TV hides that switch, so run these on a computer, one at a time:"
-                        : "Run these on a computer, one at a time, to switch " + name + "'s service off:")
-                        + cmds + "\n\nThe command keeps Home Redirect and any other services on. Set up "
-                        + "Auto-repair and you can switch this from here instead.",
-                null, true);
+                        + "accessibility service. Fire TV hides that switch, so run these on a computer:"
+                        : "Run these on a computer to switch " + name + "'s service off:"),
+                cmds.toArray(new String[0]),
+                "Home Redirect and any other services stay on. With the setup command run, you can "
+                        + "switch this from here instead.");
     }
 
-    private void alert(String title, String message, final Intent fix, boolean adbHelp) {
+    private void alert(String title, String message, final Intent fix) {
         AlertDialog.Builder b = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle(title).setMessage(message).setNegativeButton("Close", null);
-        if (adbHelp) b.setNeutralButton("New to ADB?", new DialogInterface.OnClickListener() {
-            @Override public void onClick(DialogInterface d, int w) { adbHelp(); }
-        });
         if (fix != null) b.setPositiveButton("Fix", new DialogInterface.OnClickListener() {
             @Override public void onClick(DialogInterface d, int w) {
                 try {
@@ -324,7 +323,7 @@ public class SettingsActivity extends Activity {
                     startActivity(fix);
                 } catch (Exception e) {
                     Toast.makeText(SettingsActivity.this,
-                            "Fire TV doesn't allow this here. Use the command instead.", Toast.LENGTH_LONG).show();
+                            "Fire TV doesn't allow this here. Run the setup command instead.", Toast.LENGTH_LONG).show();
                 }
             }
         });
@@ -358,8 +357,10 @@ public class SettingsActivity extends Activity {
                         + "\n\nadb connect " + ipOrPlaceholder() + ":5555\n\n"
                         + "7. Your TV asks whether to allow debugging. Tick Always allow from this computer "
                         + "and select OK. If the first connect failed, run it again.\n\n"
-                        + "8. Now type the second command from the previous screen.",
-                null, false);
+                        + "8. Now type the second command from the previous screen.\n\n"
+                        + "No computer? A phone app that sends ADB commands, such as Bugjaeger on Android, "
+                        + "works too.",
+                null);
     }
 
     /** If nothing's chosen yet and only one launcher is installed, choose it. */
@@ -447,8 +448,7 @@ public class SettingsActivity extends Activity {
      * A setup step. Done: a plain, unselectable line with a green tick, so it reads as a
      * confirmation rather than a setting. Not done: a selectable row that explains the fix.
      */
-    private void setup(final String label, boolean ok, final Intent fix, final String note,
-                       final String... commands) {
+    private void setup(final String label, boolean ok, final Intent fix, final String note) {
         if (ok) {
             LinearLayout r = new LinearLayout(this);
             r.setGravity(Gravity.CENTER_VERTICAL);
@@ -461,16 +461,7 @@ public class SettingsActivity extends Activity {
         }
         row("setup:" + label, label, "Set up", true, new Runnable() { public void run() {
             boolean canFix = fix != null && fix.resolveActivity(getPackageManager()) != null;
-            StringBuilder m = new StringBuilder();
-            if (note != null) m.append(note).append("\n\n");
-            if (commands.length > 0) {
-                m.append(canFix ? "Select Fix, or set up everything at once from a computer:"
-                        : "Set up everything at once from a computer. Run these two commands:");
-                m.append("\n\nadb connect ").append(ipOrPlaceholder()).append(":5555");
-                for (String c : commands) m.append("\n\n").append(c);
-                m.append("\n\nThis closes Home Redirect. Open it again and it switches itself on.");
-            }
-            alert(label, m.toString().trim(), canFix ? fix : null, commands.length > 0);
+            alert(label, note, canFix ? fix : null);
         }});
     }
 
