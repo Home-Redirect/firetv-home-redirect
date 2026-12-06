@@ -167,7 +167,17 @@ If a VPN app is set as **always-on**, Fire TV won't let Home Redirect start the 
 
 ## Compatibility
 
-Developed and tested on a Fire TV Stick 4K Max (2nd gen, Fire OS 8). It should work on other Fire OS 7/8 devices; reports are welcome. Amazon may change Fire OS in ways that break this approach.
+It should work on other Fire OS 7/8 devices. Amazon may change Fire OS in ways that break this approach.
+
+### Tested on
+
+| Device | Fire OS | Instant Home | Source |
+| --- | --- | --- | --- |
+| Fire TV Stick 4K Max (2nd gen) | 8 | Works | Developer's own device |
+| Fire TV Stick 4K Max (1st gen) | 7 | Works | User report |
+| Fire TV Stick Lite | 7 | Works | User report |
+
+Tried it on another device? Let us know how it went, by [opening a GitHub issue](../../issues) or posting on Reddit.
 
 ## Building
 
