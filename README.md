@@ -6,22 +6,31 @@ Fire OS ignores the "default home app" setting, so a third-party launcher normal
 
 ## Quick setup
 
-About five minutes, once. You need the Fire TV remote, plus a computer or phone on the same Wi-Fi.
+A few minutes, once, with just the remote. No computer needed.
 
 1. **Turn on ADB debugging.** On your Fire TV, go to **Settings > My Fire TV > Developer options** and turn on **ADB debugging**.
    No Developer options? Go to **Settings > My Fire TV > About**, select your device name 7 times, then go back.
 2. **Install your launcher and Home Redirect.** For Home Redirect, open the **Downloader** app and enter code **`7857609`**.
-3. **Run two commands** from a [computer](#using-a-computer) or [phone](#using-a-phone). Use your Fire TV's IP address (shown in Home Redirect, or under **Settings > My Fire TV > About > Network**):
-   ```
-   adb connect YOUR-FIRE-TV-IP:5555
-   ```
-   The first time, your TV asks to allow debugging: tick **Always allow** and select **OK**. Then:
-   ```
-   adb shell "content read --uri content://app.homeredirect.tv/setup | sh"
-   ```
-4. **Done.** Home Redirect opens on your TV and switches itself on. If you have more than one launcher, pick one. Then press Home.
+3. **Open Home Redirect and select Set up on this TV**, then **Start**. Your TV asks two questions:
+   - **Connection request:** select **OK**. Home Redirect opens a private connection to the TV itself for a few seconds. None of your internet traffic goes through it.
+   - **Allow USB debugging?:** tick **Always allow**, then select **OK** (not Back).
+4. **Done.** Home Redirect restarts and switches itself on. If you have more than one launcher, pick one. Then press Home.
 
 You can switch ADB debugging off again afterwards if you like. Home Redirect keeps everything it needs.
+
+If you use a VPN app on your Fire TV, it disconnects for those few seconds, then Home Redirect switches it back on (Tailscale reconnects by itself; for other VPN apps it opens the app so you can select Connect). If your VPN is set to **always-on**, setting up on the TV can't work (Home Redirect tells you), so use a computer or phone instead.
+
+### Set up with a computer or phone instead
+
+Do steps 1 and 2 above, then run two commands from a [computer](#using-a-computer) or [phone](#using-a-phone). Use your Fire TV's IP address (shown in Home Redirect, or under **Settings > My Fire TV > About > Network**):
+```
+adb connect YOUR-FIRE-TV-IP:5555
+```
+The first time, your TV asks to allow debugging: tick **Always allow** and select **OK**. Then:
+```
+adb shell "content read --uri content://app.homeredirect.tv/setup | sh"
+```
+Home Redirect then opens on your TV and switches itself on.
 
 ## Features
 
@@ -35,7 +44,8 @@ You can switch ADB debugging off again afterwards if you like. Home Redirect kee
 - Repairs itself: opening the app switches the redirect back on if Android turned it off.
 - Unlocks your launcher's extra features: launchers like Monet use their own accessibility service for things like an app switcher or a dock, which Fire TV hides. Home Redirect can switch it on for you and keep it on.
 - Updates itself: when a new version is out, a small card appears in the corner after you press Home, never during a video. Press ⏯ to download and install it, or ↩ to dismiss it for a day. You can also check and update from the settings screen (**Check now**), or switch update checks off.
-- Small (about 50 KB), no tracking, no extra libraries.
+- Sets itself up on the TV: no computer needed (a computer or phone still works too).
+- Small (about 65 KB), no tracking, no extra libraries.
 
 ## Setup in more detail
 
@@ -45,7 +55,7 @@ You can switch ADB debugging off again afterwards if you like. Home Redirect kee
 ```
 winget install Google.PlatformTools
 ```
-Then close the window and open it again, so Windows can find `adb`, and run the two commands from [Quick setup](#quick-setup).
+Then close the window and open it again, so Windows can find `adb`, and run the two commands from [Set up with a computer or phone instead](#set-up-with-a-computer-or-phone-instead).
 
 **Mac:** install ADB with [Homebrew](https://brew.sh) (`brew install android-platform-tools`), then use the Terminal app.
 
@@ -92,7 +102,7 @@ If your launcher has its own accessibility service (Monet, for example, uses one
 
 ### The settings screen
 
-Once everything is set up, it shows **Setup complete ✓**. If anything is missing, a **Set up with a computer** row shows the two commands, already filled in with your Fire TV's IP address, and a **New to ADB?** button with first-time help.
+Once everything is set up, it shows **Setup complete ✓**. If anything is missing, it shows **Set up on this TV** and a **Set up with a computer** row. The computer row shows the two commands, already filled in with your Fire TV's IP address, and a **New to ADB?** button with first-time help.
 
 ## What you'll see
 
@@ -104,6 +114,7 @@ Pressing Home shows a short black screen, then your launcher. That black moment 
 - **Accessibility:** used to see which app is on screen and to draw the black cover. While the black screen is showing (a second or so), it also receives remote presses so it can ignore them; at all other times your presses go straight to your apps. It doesn't read what's on screen, except to highlight Home Redirect in Settings after you select **Fix** for Install updates. Nothing is recorded.
 - **Internet:** used only to check GitHub for a new release (at most every few hours, and only after you press Home or open the settings) and to download it when you choose to update. Nothing about you or your Fire TV is sent. Switch **Check for updates** off to stop it.
 - **Install apps:** used only to install Home Redirect's own updates, and only after you confirm on the Fire TV's install screen.
+- **VPN (Set up on this TV only):** a private connection from Home Redirect to the TV itself, open for a few seconds while setup runs, so the TV's ADB lets it in. It only reaches the TV: none of your internet traffic goes through it, and it closes when setup ends. It isn't used at any other time.
 - **WRITE_SECURE_SETTINGS (Auto-repair):** used only to switch accessibility services on or off: Home Redirect's own, and your launcher's if you use the *features* switch. Other services you have on are left as they are.
 
 ## Troubleshooting
@@ -113,6 +124,8 @@ Pressing Home shows a short black screen, then your launcher. That black moment 
 - **A launcher's first-time setup sends you to Settings > Applications:** some launchers (Projectivy, for example) ask for notification access, which Fire TV doesn't let apps grant. Press Back to carry on with the launcher's setup. To grant it anyway, find the launcher's listener with `adb shell cmd package query-services --components -a android.service.notification.NotificationListenerService` and switch it on with `adb shell cmd notification allow_listener <that line>`.
 - **Home goes back to your launcher even with the redirect off:** your launcher's own service is bringing it back. Switching **Redirect Home button** off pauses it automatically; if you've switched **<launcher> features** back on, switch it off too.
 - **The "Allow USB debugging?" prompt never appears:** some Fire OS versions stop showing it for new connections. Computers that were already allowed keep working. Turning **ADB debugging** off and on, or restarting the Fire TV, sometimes brings it back.
+- **Set up on this TV says a VPN is always-on:** while another VPN app is set as always-on, Fire TV won't let Home Redirect make its brief connection. Use a computer or phone instead.
+- **A computer connected over ADB drops out during Set up on this TV:** that's expected. Run `adb connect` again afterwards.
 - **Updates can't install:** if you set up with a version before 1.9.2, select **Install updates** in Home Redirect, then **Fix**, press Select on **Install unknown apps**, then Select on Home Redirect (already highlighted). Or run the setup command again.
 - **Updating from a version before 1.9.0:** older versions can't update themselves, so install the new one the same way you installed the first. From then on, updates come to you.
 - **Logs:** `adb logcat -s HomeRedirect` shows what the redirect is doing.
@@ -132,6 +145,8 @@ Requires `aapt`, a JDK (11+), `dx`, `zipalign`, `apksigner` and `keytool`. On Ub
 ## Credits
 
 Thanks to [Glass Dock](https://github.com/leolion3/GlassDock), whose documentation showed that an accessibility service can stand in for the Home button on Fire OS. Home Redirect is a separate implementation and contains no Glass Dock code.
+
+Set up on this TV uses code from [Stickman](https://github.com/MohamedNofal/stickman) by Mohamed Nofal (MIT licence), by way of [Glass Pro Launcher](https://github.com/kennethlo321/glass-pro-launcher): a small VPN bridge that lets an app reach the Fire TV's own ADB. Stickman worked out how Fire OS blocks ADB connections from the TV itself, and how to get round it. Its licence is in [src/app/homeredirect/tv/adb/LICENSE-stickman.txt](src/app/homeredirect/tv/adb/LICENSE-stickman.txt).
 
 Not affiliated with or endorsed by Amazon. Fire TV is a trademark of Amazon.com, Inc.
 
