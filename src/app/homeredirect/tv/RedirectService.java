@@ -87,7 +87,7 @@ public class RedirectService extends AccessibilityService
     private final Handler main = new Handler(Looper.getMainLooper());
 
     private String target;                          // chosen launcher package
-    private boolean usable;                         // launcher chosen, installed, redirect switched on
+    private volatile boolean usable;                // launcher chosen, installed, redirect switched on
     private Map<String, Set<String>> stockHomes = Collections.emptyMap();
 
     // redirect state (main thread only)
@@ -133,6 +133,7 @@ public class RedirectService extends AccessibilityService
         startLogWatcher();
         Log.i(TAG, "running; launcher=" + target + " built-in homes=" + stockHomes.keySet()
                 + " systemLog=" + logRunning);
+        FastHome.ensure(this, "redirect service connected");   // as early as possible after boot
     }
 
     @Override
@@ -284,6 +285,36 @@ public class RedirectService extends AccessibilityService
         main.removeCallbacks(fallbackOpen);
         main.postDelayed(fallbackOpen, FALLBACK_OPEN);
     }
+
+    // ------------------------------------------------------------------ detection: fast Home helper
+
+    /**
+     * The fast Home helper (FastHome) caught a short Home press, so Fire OS never saw it and its
+     * home screen isn't coming: just open the launcher. Called on FastHome's thread; false means
+     * the helper should hand the press to Fire OS after all (redirect off, or no launcher).
+     */
+    static boolean takeHomeFromHelper() {
+        final RedirectService s = running;
+        if (s == null || !s.usable) return false;
+        s.main.post(new Runnable() { @Override public void run() { s.openFromHelper(); } });
+        return true;
+    }
+
+    private void openFromHelper() {
+        if (redirecting) finishRedirect();
+        Intent i = Launchers.openIntent(this, target);
+        if (i == null) return;
+        try {
+            startActivity(i);
+            Log.i(TAG, "opening launcher (fast Home)");
+            main.removeCallbacks(finishLater);
+            main.postDelayed(afterFastHome, 1000);     // the update reminder, once the launcher is up
+        } catch (Exception ex) {
+            Log.w(TAG, "could not open launcher", ex);
+        }
+    }
+
+    private final Runnable afterFastHome = new Runnable() { @Override public void run() { afterHome(); } };
 
     // ------------------------------------------------------------------ the redirect
 

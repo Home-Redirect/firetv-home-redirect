@@ -117,6 +117,8 @@ public class SettingsActivity extends Activity {
     protected void onResume() {
         super.onResume();
         TvSetup.reconnectVpn(this);                 // after Set up on this TV, if it disconnected a VPN
+        FastHome.setListener(rebuild);
+        FastHome.ensure(this, "app opened");
         build();
         if (Updates.dueForCheck(this)) {
             new Thread(new Runnable() { @Override public void run() {
@@ -131,6 +133,17 @@ public class SettingsActivity extends Activity {
             showUpdate();
         }
     }
+
+    @Override
+    protected void onPause() {
+        FastHome.setListener(null);
+        super.onPause();
+    }
+
+    /** Rebuilds the list when instant Home starts, stops or pauses. */
+    private final Runnable rebuild = new Runnable() { public void run() {
+        if (!isFinishing() && !isDestroyed()) build();
+    }};
 
     private void build() {
         list.removeAllViews();
@@ -158,6 +171,7 @@ public class SettingsActivity extends Activity {
         row("enabled", "Redirect Home button", on ? "On" : "Off", false, new Runnable() { public void run() {
             Prefs.get(SettingsActivity.this).edit().putBoolean(Prefs.KEY_ENABLED, !on).apply();
             redirectChanged(target, !on);
+            FastHome.redirectChanged(SettingsActivity.this, !on);   // instant Home goes with it
             build();
         }});
         // Selecting it steps through: app logo -> spinner -> off.
@@ -201,7 +215,10 @@ public class SettingsActivity extends Activity {
         // Until then, one row and one short command for everything that needs a computer.
         boolean computerDone = a11y && bg && repair && logs && kept;
         boolean installOk = !Updates.enabled(this) || Updates.canInstall(this);
-        if (computerDone && installOk) {
+        // Instant Home (part of the redirect): needs the user once, unless it can't run here at all.
+        final String instant = computerDone && on ? FastHome.state(this) : FastHome.READY;
+        boolean instantNeeds = FastHome.SETUP.equals(instant) || FastHome.ADB_OFF.equals(instant);
+        if (computerDone && installOk && !instantNeeds) {
             list.addView(new View(this), new LinearLayout.LayoutParams(1, dp(14)));
             setup("Setup complete", true, null, null);
         } else {
@@ -227,6 +244,11 @@ public class SettingsActivity extends Activity {
                                     + "Home Redirect to switch it on."
                             : "\n\nSelect Fix and switch it on."));
         }
+        if (!FastHome.READY.equals(instant)) {
+            row("setup:instant", "Instant Home", FastHome.value(instant), instantNeeds, new Runnable() { public void run() {
+                FastHome.selected(SettingsActivity.this, rebuild);
+            }});
+        }
 
         // Done sits below the list, always on screen.
         doneBar.removeAllViews();
@@ -249,6 +271,7 @@ public class SettingsActivity extends Activity {
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
         if (request == TvSetup.VPN_REQUEST) tvSetup().vpnAnswered(result == RESULT_OK);
+        if (request == FastHome.VPN_REQUEST) FastHome.vpnAnswered(this, result == RESULT_OK);
     }
 
     private void chooseLauncher(String current) {

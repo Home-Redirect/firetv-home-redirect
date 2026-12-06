@@ -45,7 +45,8 @@ Home Redirect then opens on your TV and switches itself on.
 - Unlocks your launcher's extra features: launchers like Monet use their own accessibility service for things like an app switcher or a dock, which Fire TV hides. Home Redirect can switch it on for you and keep it on.
 - Updates itself: when a new version is out, a small card appears in the corner after you press Home, never during a video. Press ⏯ to download and install it, or ↩ to dismiss it for a day. You can also check and update from the settings screen (**Check now**), or switch update checks off.
 - Sets itself up on the TV: no computer needed (a computer or phone still works too).
-- Small (about 65 KB), no tracking, no extra libraries.
+- **Instant Home**: catches Home before Fire TV sees it, so your launcher opens straight away with no black screen. Holding Home still opens the quick menu. See [Instant Home](#instant-home).
+- Small (about 225 KB), no tracking, no extra libraries.
 
 ## Setup in more detail
 
@@ -106,7 +107,20 @@ Once everything is set up, it shows **Setup complete ✓**. If anything is missi
 
 ## What you'll see
 
-Pressing Home shows a short black screen, then your launcher. That black moment is Fire OS switching screens. It happens before any app is told Home was pressed, so it can't be removed without root. After heavy apps it can take a second or two, which is when the optional loading animation appears.
+Pressing Home opens your launcher straight away, with no black screen, once **instant Home** is running (below). Without it, Home shows a short black screen, then your launcher. That black moment is Fire OS switching screens; it happens before any app is told Home was pressed, so a normal app can't remove it. After heavy apps it can take a second or two, which is when the optional loading animation appears.
+
+## Instant Home
+
+Instant Home is part of the redirect, not a separate setting. Home Redirect runs a small helper on the TV that takes the remote's button presses before Fire TV does and passes every one on unchanged, except Home:
+
+- **Press Home:** Home Redirect opens your launcher straight away. Fire TV never sees the press, so there's no black screen and no Amazon home.
+- **Hold Home:** the press goes on to Fire TV, so the quick menu opens as before.
+
+**Set up on this TV** starts it for you. If you set up with a computer, select **Instant Home** under Setup in Home Redirect: it asks the same two questions as Set up on this TV, once. Only the TV's ADB can run the helper, so ADB debugging has to stay on.
+
+The helper keeps running until the TV restarts; Home Redirect then starts it again by itself, usually within a few seconds of the TV starting. Until it's running, Home works the usual way (with the black screen), so you never land on Amazon's home. Switching **Redirect Home button** off stops the helper too. If anything goes wrong with the helper, Fire TV gets the remote straight back.
+
+If another VPN app is set as **always-on**, Fire TV won't let Home Redirect start the helper: **Instant Home** shows *Unavailable* and explains, and Home works the usual way. If a VPN app is connected, it's disconnected for a moment each time the helper starts, and Home Redirect switches it back on.
 
 ## Privacy
 
@@ -114,7 +128,8 @@ Pressing Home shows a short black screen, then your launcher. That black moment 
 - **Accessibility:** used to see which app is on screen and to draw the black cover. While the black screen is showing (a second or so), it also receives remote presses so it can ignore them; at all other times your presses go straight to your apps. It doesn't read what's on screen, except to highlight Home Redirect in Settings after you select **Fix** for Install updates. Nothing is recorded.
 - **Internet:** used only to check GitHub for a new release (at most every few hours, and only after you press Home or open the settings) and to download it when you choose to update. Nothing about you or your Fire TV is sent. Switch **Check for updates** off to stop it.
 - **Install apps:** used only to install Home Redirect's own updates, and only after you confirm on the Fire TV's install screen.
-- **VPN (Set up on this TV only):** a private connection from Home Redirect to the TV itself, open for a few seconds while setup runs, so the TV's ADB lets it in. It only reaches the TV: none of your internet traffic goes through it, and it closes when setup ends. It isn't used at any other time.
+- **VPN (Set up on this TV and instant Home only):** a private connection from Home Redirect to the TV itself, open for a few seconds while setup runs or while the instant Home helper starts (after the TV restarts), so the TV's ADB lets it in. It only reaches the TV: none of your internet traffic goes through it, and it closes straight afterwards. It isn't used at any other time.
+- **Instant Home helper (while Redirect Home button is on):** reads the remote's button presses so it can catch Home, and passes every other press straight on. It doesn't record or send anything; the only thing it tells Home Redirect is "Home was pressed", over a connection inside the TV.
 - **WRITE_SECURE_SETTINGS (Auto-repair):** used only to switch accessibility services on or off: Home Redirect's own, and your launcher's if you use the *features* switch. Other services you have on are left as they are.
 
 ## Troubleshooting
@@ -125,7 +140,8 @@ Pressing Home shows a short black screen, then your launcher. That black moment 
 - **Home goes back to your launcher even with the redirect off:** your launcher's own service is bringing it back. Switching **Redirect Home button** off pauses it automatically; if you've switched **<launcher> features** back on, switch it off too.
 - **The "Allow USB debugging?" prompt never appears:** some Fire OS versions stop showing it for new connections. Computers that were already allowed keep working. Turning **ADB debugging** off and on, or restarting the Fire TV, sometimes brings it back.
 - **Set up on this TV says a VPN is always-on:** while another VPN app is set as always-on, Fire TV won't let Home Redirect make its brief connection. Use a computer or phone instead.
-- **A computer connected over ADB drops out during Set up on this TV:** that's expected. Run `adb connect` again afterwards.
+- **A computer connected over ADB drops out during Set up on this TV, or when the instant Home helper starts:** that's expected. Run `adb connect` again afterwards.
+- **Instant Home stopped working, or the remote acts strangely:** hold Back for 10 seconds. The helper lets go of the remote straight away and **Redirect Home button** switches off (Home goes to Amazon's home until you switch it on again in Home Redirect). Other remapping apps (such as Stickman) can't share the remote with it: use one or the other.
 - **Updates can't install:** if you set up with a version before 1.9.2, select **Install updates** in Home Redirect, then **Fix**, press Select on **Install unknown apps**, then Select on Home Redirect (already highlighted). Or run the setup command again.
 - **Updating from a version before 1.9.0:** older versions can't update themselves, so install the new one the same way you installed the first. From then on, updates come to you.
 - **Logs:** `adb logcat -s HomeRedirect` shows what the redirect is doing.
@@ -140,13 +156,15 @@ No Gradle needed:
 ```
 ANDROID_JAR=/path/to/android-30/android.jar ./build.sh
 ```
-Requires `aapt`, a JDK (11+), `dx`, `zipalign`, `apksigner` and `keytool`. On Ubuntu: `apt install aapt dalvik-exchange zipalign apksigner openjdk-17-jdk`.
+Requires `aapt`, a JDK (11+), `dx`, `zipalign`, `apksigner` and `keytool`. On Ubuntu: `apt install aapt dalvik-exchange zipalign apksigner openjdk-17-jdk`. The instant Home helper (`native/homekeyd.c`) also needs the Android NDK (`sdkmanager "ndk;27.3.13750724"`); `build.sh` finds it in the Android SDK folder, or set `NDK_BIN` to its `toolchains/llvm/prebuilt/<host>/bin` folder.
 
 ## Credits
 
 Thanks to [Glass Dock](https://github.com/leolion3/GlassDock), whose documentation showed that an accessibility service can stand in for the Home button on Fire OS. Home Redirect is a separate implementation and contains no Glass Dock code.
 
 Set up on this TV uses code from [Stickman](https://github.com/MohamedNofal/stickman) by Mohamed Nofal (MIT licence), by way of [Glass Pro Launcher](https://github.com/kennethlo321/glass-pro-launcher): a small VPN bridge that lets an app reach the Fire TV's own ADB. Stickman worked out how Fire OS blocks ADB connections from the TV itself, and how to get round it. Its licence is in [src/app/homeredirect/tv/adb/LICENSE-stickman.txt](src/app/homeredirect/tv/adb/LICENSE-stickman.txt).
+
+The instant Home helper is based on Stickman's `remapd` (taking the remote below Fire OS, the virtual copy of the remote, waking the TV, telling a tap from a hold, and holding Back to let go), cut down to the Home button, and uses Stickman's rules for finding the remote (`native/remote_pick.h`, unchanged). Licence: [native/LICENSE-stickman.txt](native/LICENSE-stickman.txt).
 
 Not affiliated with or endorsed by Amazon. Fire TV is a trademark of Amazon.com, Inc.
 

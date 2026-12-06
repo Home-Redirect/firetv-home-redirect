@@ -48,6 +48,7 @@ public class AdbVpnService extends VpnService {
     private static final Object lock = new Object();
     private static List<String> jobCommands;
     private static Callback jobCallback;
+    private static String jobLabel;
     private static boolean busy;
 
     static volatile boolean revoked;
@@ -55,14 +56,34 @@ public class AdbVpnService extends VpnService {
 
     /** Starts a job. False when one is still running, or the VPN request hasn't been accepted. */
     public static boolean run(Context context, List<String> commands, Callback callback) {
+        return run(context, commands, "Setting up", callback);
+    }
+
+    /** label: what the (silent) notification says while the job runs. */
+    public static boolean run(Context context, List<String> commands, String label, Callback callback) {
         if (VpnService.prepare(context) != null) return false;
         synchronized (lock) {
             if (busy) return false;
             busy = true;
             jobCommands = new ArrayList<String>(commands);
             jobCallback = callback;
+            jobLabel = label;
         }
-        context.startService(new Intent(context, AdbVpnService.class));
+        Intent i = new Intent(context, AdbVpnService.class);
+        try {
+            try {
+                context.startService(i);
+            } catch (IllegalStateException e) {
+                // Started from the background (the fast Home button at boot): allowed as a
+                // foreground service, which it becomes straight away.
+                if (Build.VERSION.SDK_INT < 26) throw e;
+                context.startForegroundService(i);
+            }
+        } catch (RuntimeException e) {
+            Log.w(TAG, "couldn't start the connection", e);
+            synchronized (lock) { busy = false; jobCommands = null; jobCallback = null; }
+            return false;
+        }
         return true;
     }
 
@@ -76,7 +97,7 @@ public class AdbVpnService extends VpnService {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        startForeground(1, notification().setContentTitle("Home Redirect").setContentText("Setting up")
+        startForeground(1, notification().setContentTitle("Home Redirect").setContentText(jobLabel == null ? "Setting up" : jobLabel)
                 .setSmallIcon(android.R.drawable.ic_menu_manage).build());
         final List<String> commands;
         final Callback callback;

@@ -138,19 +138,24 @@ final class TvSetup {
      * one, it's the one that was connected. Otherwise we can't tell, and just say so later.
      */
     private void rememberVpn(String allowed) {
+        String pkg = vpnToReconnect(activity, allowed);
+        Log.i(TAG, "setup on this TV: VPN to switch back on: " + (pkg.length() > 0 ? pkg : "unknown"));
+        Prefs.get(activity).edit().putString(KEY_RECONNECT, pkg).apply();
+    }
+
+    /** From "appops query-op ACTIVATE_VPN allow": the one other VPN app, or "" if it isn't clear. */
+    static String vpnToReconnect(Context c, String allowed) {
         String found = "";
         int count = 0;
         if (allowed != null) {
             for (String line : allowed.split("\\s+")) {
                 String p = line.trim();
-                if (p.length() == 0 || p.equals(activity.getPackageName()) || p.indexOf('.') < 0) continue;
+                if (p.length() == 0 || p.equals(c.getPackageName()) || p.indexOf('.') < 0) continue;
                 found = p;
                 count++;
             }
         }
-        String pkg = count == 1 ? found : "";
-        Log.i(TAG, "setup on this TV: VPN to switch back on: " + (pkg.length() > 0 ? pkg : "unknown"));
-        Prefs.get(activity).edit().putString(KEY_RECONNECT, pkg).apply();
+        return count == 1 ? found : "";
     }
 
     /**
@@ -164,25 +169,34 @@ final class TvSetup {
         if (!p.contains(KEY_RECONNECT)) return;
         final String pkg = p.getString(KEY_RECONNECT, "");
         p.edit().remove(KEY_RECONNECT).apply();
-        if (otherVpn(a)) return;                          // it's back already
-        if (pkg.length() == 0) {
-            Toast.makeText(a, "Open your VPN app to reconnect it", Toast.LENGTH_LONG).show();
+        reconnect(a, pkg, a);
+    }
+
+    /**
+     * Switch a VPN app back on. a: the screen the user is on, so the VPN app can be opened if it
+     * doesn't reconnect by itself; null in the background, where it's only asked, never opened.
+     */
+    static void reconnect(final Context c, final String pkg, final Activity a) {
+        if (otherVpn(c)) return;                          // it's back already
+        if (pkg == null || pkg.length() == 0) {
+            if (a != null) Toast.makeText(a, "Open your VPN app to reconnect it", Toast.LENGTH_LONG).show();
+            else Log.i(TAG, "a VPN was disconnected, and it isn't clear which app it was");
             return;
         }
-        final String name = label(a, pkg);
+        final String name = label(c, pkg);
         Intent connect = new Intent(pkg + ".CONNECT_VPN").setPackage(pkg);
-        boolean canAsk = !a.getPackageManager().queryBroadcastReceivers(connect, 0).isEmpty();
-        Log.i(TAG, "switching " + pkg + " back on" + (canAsk ? "" : " (opening it)"));
+        boolean canAsk = !c.getPackageManager().queryBroadcastReceivers(connect, 0).isEmpty();
+        Log.i(TAG, "switching " + pkg + " back on" + (canAsk ? "" : a != null ? " (opening it)" : " (can't ask it)"));
         if (canAsk) {
-            a.sendBroadcast(connect);
-            Toast.makeText(a, "Switching " + name + " back on", Toast.LENGTH_LONG).show();
-            // If it didn't come back, open the app instead.
+            c.sendBroadcast(connect);
+            if (a != null) Toast.makeText(a, "Switching " + name + " back on", Toast.LENGTH_LONG).show();
+            // If it didn't come back, open the app instead (only with the user there).
             new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(new Runnable() { @Override public void run() {
-                boolean back = otherVpn(a);
-                Log.i(TAG, pkg + (back ? " is back on" : " didn't come back, opening it"));
-                if (!back) openVpnApp(a, pkg, name);
+                boolean back = otherVpn(c);
+                Log.i(TAG, pkg + (back ? " is back on" : " didn't come back" + (a != null ? ", opening it" : "")));
+                if (!back && a != null) openVpnApp(a, pkg, name);
             }}, 8000);
-        } else {
+        } else if (a != null) {
             openVpnApp(a, pkg, name);
         }
     }
@@ -203,7 +217,7 @@ final class TvSetup {
         }
     }
 
-    private static String label(Context c, String pkg) {
+    static String label(Context c, String pkg) {
         try {
             PackageManager pm = c.getPackageManager();
             return pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString();
@@ -227,6 +241,7 @@ final class TvSetup {
         List<String> commands = new ArrayList<String>();
         if (hadVpn) commands.add("appops query-op ACTIVATE_VPN allow");   // which VPN app to switch back on
         commands.add(script(activity.getPackageName()));
+        commands.add(FastHome.script(activity, true));   // instant Home, while the connection is up
         boolean started = AdbVpnService.run(activity, commands, new AdbVpnService.Callback() {
             @Override public void done(List<String> outputs, String error) { finished(outputs, error); }
         });
@@ -274,6 +289,7 @@ final class TvSetup {
         if (hadVpn) rememberVpn(outputs.isEmpty() ? null : outputs.get(0));
         int at = hadVpn ? 1 : 0;
         String out = outputs.size() > at ? outputs.get(at) : "";
+        FastHome.startedBySetup(activity, outputs.size() > at + 1 ? outputs.get(at + 1) : null);
         Log.i(TAG, "setup on this TV: error=" + error + " output=" + out.replace('\n', ' '));
         if (error == null && out.contains(DONE)) {
             restart(out.contains("failed:"));
@@ -400,6 +416,10 @@ final class TvSetup {
     }
 
     private void openDeveloperOptions() {
+        openDeveloperOptions(activity);
+    }
+
+    static void openDeveloperOptions(Activity activity) {
         try {
             activity.startActivity(new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS));
         } catch (Exception e) {
@@ -411,6 +431,11 @@ final class TvSetup {
     }
 
     private void dialog(String title, String message, String action, final Runnable onAction) {
+        dialog(activity, title, message, action, onAction);
+    }
+
+    /** A message with Close, and optionally a button that runs onAction. Left-aligned. */
+    static void dialog(Activity activity, String title, String message, String action, final Runnable onAction) {
         AlertDialog.Builder b = new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle(title).setMessage(message).setNegativeButton("Close", null);
         if (onAction != null) b.setPositiveButton(action, new DialogInterface.OnClickListener() {
