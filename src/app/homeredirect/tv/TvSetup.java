@@ -121,14 +121,8 @@ final class TvSetup {
      */
     private void alwaysOnBlocked() {
         String app = alwaysOnVpn(activity);
-        String name = app;
-        try {
-            name = activity.getPackageManager().getApplicationLabel(
-                    activity.getPackageManager().getApplicationInfo(app, 0)).toString();
-        } catch (Exception ignored) {
-        }
         Log.i(TAG, "setup on this TV: blocked by always-on VPN " + app);
-        failed(name + " is set as an always-on VPN on this TV. While it is, Fire TV won't let any "
+        failed("Your VPN is set as always-on on this TV. While it is, Fire TV won't let any "
                 + "other app make even a brief connection, so Home Redirect can't set itself up here.");
     }
 
@@ -176,6 +170,13 @@ final class TvSetup {
      * Switch a VPN app back on. a: the screen the user is on, so the VPN app can be opened if it
      * doesn't reconnect by itself; null in the background, where it's only asked, never opened.
      */
+    /** Does this VPN app accept "<package>.CONNECT_VPN", so it can be switched on from outside? */
+    static boolean canAskToConnect(Context c, String pkg) {
+        if (pkg == null || pkg.length() == 0) return false;
+        Intent connect = new Intent(pkg + ".CONNECT_VPN").setPackage(pkg);
+        return !c.getPackageManager().queryBroadcastReceivers(connect, 0).isEmpty();
+    }
+
     static void reconnect(final Context c, final String pkg, final Activity a) {
         if (otherVpn(c)) return;                          // it's back already
         if (pkg == null || pkg.length() == 0) {
@@ -183,46 +184,36 @@ final class TvSetup {
             else Log.i(TAG, "a VPN was disconnected, and it isn't clear which app it was");
             return;
         }
-        final String name = label(c, pkg);
         Intent connect = new Intent(pkg + ".CONNECT_VPN").setPackage(pkg);
         boolean canAsk = !c.getPackageManager().queryBroadcastReceivers(connect, 0).isEmpty();
         Log.i(TAG, "switching " + pkg + " back on" + (canAsk ? "" : a != null ? " (opening it)" : " (can't ask it)"));
         if (canAsk) {
             c.sendBroadcast(connect);
-            if (a != null) Toast.makeText(a, "Switching " + name + " back on", Toast.LENGTH_LONG).show();
+            if (a != null) Toast.makeText(a, "Switching your VPN back on", Toast.LENGTH_LONG).show();
             // If it didn't come back, open the app instead (only with the user there).
             new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(new Runnable() { @Override public void run() {
                 boolean back = otherVpn(c);
                 Log.i(TAG, pkg + (back ? " is back on" : " didn't come back" + (a != null ? ", opening it" : "")));
-                if (!back && a != null) openVpnApp(a, pkg, name);
+                if (!back && a != null) openVpnApp(a, pkg);
             }}, 8000);
         } else if (a != null) {
-            openVpnApp(a, pkg, name);
+            openVpnApp(a, pkg);
         }
     }
 
-    private static void openVpnApp(Activity a, String pkg, String name) {
+    private static void openVpnApp(Activity a, String pkg) {
         PackageManager pm = a.getPackageManager();
         Intent open = pm.getLeanbackLaunchIntentForPackage(pkg);
         if (open == null) open = pm.getLaunchIntentForPackage(pkg);
         if (open == null) {
-            Toast.makeText(a, "Open " + name + " to reconnect it", Toast.LENGTH_LONG).show();
+            Toast.makeText(a, "Open your VPN app to reconnect it", Toast.LENGTH_LONG).show();
             return;
         }
         try {
             a.startActivity(open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-            Toast.makeText(a, "Select Connect in " + name + " to switch it back on", Toast.LENGTH_LONG).show();
+            Toast.makeText(a, "Select Connect in your VPN app to switch it back on", Toast.LENGTH_LONG).show();
         } catch (Exception e) {
-            Toast.makeText(a, "Open " + name + " to reconnect it", Toast.LENGTH_LONG).show();
-        }
-    }
-
-    static String label(Context c, String pkg) {
-        try {
-            PackageManager pm = c.getPackageManager();
-            return pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString();
-        } catch (Exception e) {
-            return pkg;
+            Toast.makeText(a, "Open your VPN app to reconnect it", Toast.LENGTH_LONG).show();
         }
     }
 
@@ -441,6 +432,20 @@ final class TvSetup {
         if (onAction != null) b.setPositiveButton(action, new DialogInterface.OnClickListener() {
             @Override public void onClick(DialogInterface d, int w) { onAction.run(); }
         });
+        leftAlign(b.show());
+    }
+
+    /** A message with two choices and Close. Left-aligned. */
+    static void dialog2(Activity activity, String title, String message, String first, final Runnable onFirst,
+                        String second, final Runnable onSecond) {
+        AlertDialog.Builder b = new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(title).setMessage(message).setNegativeButton("Close", null)
+                .setNeutralButton(first, new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) { onFirst.run(); }
+                })
+                .setPositiveButton(second, new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) { onSecond.run(); }
+                });
         leftAlign(b.show());
     }
 

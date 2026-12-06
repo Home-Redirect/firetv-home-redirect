@@ -6,7 +6,7 @@ Make the Home button on a Fire TV open **your** launcher (Monet, Projectivy, FLa
 
 **[Download the latest APK](https://github.com/Home-Redirect/firetv-home-redirect/releases/latest/download/home-redirect.apk)** · [What's new](https://github.com/Home-Redirect/firetv-home-redirect/releases/latest) · On your Fire TV: Downloader code **7857609**
 
-Fire OS ignores the "default home app" setting, so a third-party launcher normally only shows when you open it yourself. Home Redirect watches for Amazon's home screen coming up and sends you straight to your launcher instead, behind a black screen so you don't see the Amazon home flash past.
+Fire OS ignores the "default home app" setting, so a third-party launcher normally only shows when you open it yourself. Home Redirect watches for Amazon's home screen coming up and sends you straight to your launcher instead, behind a black screen (with the app logo) so you don't see the Amazon home flash past.
 
 ## Quick setup
 
@@ -22,7 +22,7 @@ A few minutes, once, with just the remote. No computer needed.
 
 You can switch ADB debugging off again afterwards if you like. Home Redirect keeps everything it needs.
 
-If you use a VPN app on your Fire TV, it disconnects for those few seconds, then Home Redirect switches it back on (Tailscale reconnects by itself; for other VPN apps it opens the app so you can select Connect). If your VPN is set to **always-on**, setting up on the TV can't work (Home Redirect tells you), so use a computer or phone instead.
+If you use a VPN app on your Fire TV, it disconnects for those few seconds, then Home Redirect switches it back on (VPN apps that allow it reconnect by themselves; for others it opens the app so you can select Connect). If your VPN is set to **always-on**, setting up on the TV can't work (Home Redirect tells you), so use a computer or phone instead.
 
 ### Set up with a computer or phone instead
 
@@ -110,7 +110,7 @@ Once everything is set up, it shows **Setup complete ✓**. If anything is missi
 
 ## What you'll see
 
-Pressing Home opens your launcher straight away, with no black screen, once **instant Home** is running (below). Without it, Home shows a short black screen, then your launcher. That black moment is Fire OS switching screens; it happens before any app is told Home was pressed, so a normal app can't remove it. After heavy apps it can take a second or two.
+Pressing Home opens your launcher straight away, with no black screen, once **instant Home** is running (below). Without it, Home shows a short black screen, then your launcher. That black moment is Fire OS switching screens; it happens before any app is told Home was pressed, so a normal app can't remove it. After heavy apps it can take a second or two, which is when the app logo appears.
 
 ## Instant Home
 
@@ -123,7 +123,23 @@ Instant Home is part of the redirect, not a separate setting. Home Redirect runs
 
 The helper keeps running until the TV restarts; Home Redirect then starts it again by itself, usually within a few seconds of the TV starting. Until it's running, Home works the usual way (with the black screen), so you never land on Amazon's home. Switching **Redirect Home button** off stops the helper too. If anything goes wrong with the helper, Fire TV gets the remote straight back.
 
-If another VPN app is set as **always-on**, Fire TV won't let Home Redirect start the helper: **Instant Home** shows *Unavailable* and explains, and Home works the usual way. If a VPN app is connected, it's disconnected for a moment each time the helper starts, and Home Redirect switches it back on.
+If a VPN app is connected, it's disconnected for a moment each time the helper starts, and Home Redirect switches it back on.
+
+### Instant Home with an always-on VPN
+
+If a VPN app is set as **always-on**, Fire TV won't let Home Redirect start the helper by itself, and Home works the usual way. Select **Instant Home** in Home Redirect for two ways round it:
+
+- **Keep always-on:** after each restart, start instant Home from a computer, phone or always-on server on the same network:
+  ```
+  adb connect YOUR-FIRE-TV-IP:5555
+  adb shell "content read --uri content://app.homeredirect.tv/instant | sh"
+  ```
+  It does nothing if instant Home is already running, or if Redirect Home button is off. Your VPN stays connected.
+- **Turn off always-on, and Home Redirect restarts your VPN for you** (only for VPN apps that let other apps switch them on; for others, Home Redirect only offers the first way): select **Turn off always-on**, then turn always-on off once from a computer and restart the TV:
+  ```
+  adb shell settings delete secure always_on_vpn_app
+  ```
+  After each restart, Home Redirect starts instant Home, then restarts your VPN (a few seconds after your home screen appears), and switches it back on whenever it's off. **Keep VPN on** in Home Redirect turns this off (the row only shows while always-on is off). To make your VPN always-on again: `adb shell settings put secure always_on_vpn_app <its package name>`, then restart.
 
 ## Privacy
 

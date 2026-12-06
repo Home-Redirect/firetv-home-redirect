@@ -184,6 +184,24 @@ public class SettingsActivity extends Activity {
                 launcherFeatures(name, extra, !extraOn);
             }});
         }
+        // Keep my VPN on: chosen for instant Home instead of an always-on VPN (see alwaysOnChoices).
+        final String keepPkg = Prefs.get(this).getString(FastHome.KEY_KEEP_VPN, null);
+        if (keepPkg != null && TvSetup.alwaysOnVpn(this) == null) {   // always-on: Android keeps it on, nothing to switch
+            final boolean keepOn = FastHome.keptVpn(this) != null;
+            row("keepvpn", "Keep VPN on", keepOn ? "On" : "Off", false, new Runnable() { public void run() {
+                FastHome.setKeptVpn(SettingsActivity.this, null, !keepOn);
+                build();
+            }});
+        }
+        // Instant Home (part of the redirect). Normally it runs by itself and needs no row. With an
+        // always-on VPN it only runs if started another way: then it's a setting here (On, with the
+        // choices behind it), or a Setup step below while it isn't running.
+        boolean computerDone = a11y && bg && repair && logs && kept;
+        final String instant = computerDone && on ? FastHome.state(this) : FastHome.READY;
+        final boolean vpnBlocked = FastHome.VPN_BLOCKED.equals(instant);
+        if (vpnBlocked && FastHome.running()) {
+            row("instant", "Instant Home", "On", false, new Runnable() { public void run() { alwaysOnChoices(); } });
+        }
 
         final String update = Updates.available(this);
         if (update != null && Updates.enabled(this)) {
@@ -203,11 +221,10 @@ public class SettingsActivity extends Activity {
 
         // Setup: a single tick line once everything's done, so the screen fits without scrolling.
         // Until then, one row and one short command for everything that needs a computer.
-        boolean computerDone = a11y && bg && repair && logs && kept;
         boolean installOk = !Updates.enabled(this) || Updates.canInstall(this);
-        // Instant Home (part of the redirect): needs the user once, unless it can't run here at all.
-        final String instant = computerDone && on ? FastHome.state(this) : FastHome.READY;
-        boolean instantNeeds = FastHome.SETUP.equals(instant) || FastHome.ADB_OFF.equals(instant);
+        // Instant Home needs the user: once (SETUP, ADB_OFF), or with an always-on VPN while it isn't running.
+        boolean instantNeeds = FastHome.SETUP.equals(instant) || FastHome.ADB_OFF.equals(instant)
+                || (vpnBlocked && !FastHome.running());
         if (computerDone && installOk && !instantNeeds) {
             list.addView(new View(this), new LinearLayout.LayoutParams(1, dp(14)));
             setup("Setup complete", true, null, null);
@@ -234,9 +251,10 @@ public class SettingsActivity extends Activity {
                                     + "Home Redirect to switch it on."
                             : "\n\nSelect Fix and switch it on."));
         }
-        if (!FastHome.READY.equals(instant)) {
-            row("setup:instant", "Instant Home", FastHome.value(instant), instantNeeds, new Runnable() { public void run() {
-                FastHome.selected(SettingsActivity.this, rebuild);
+        if (instantNeeds) {
+            row("setup:instant", "Instant Home", "Set up", true, new Runnable() { public void run() {
+                if (vpnBlocked) alwaysOnChoices();
+                else FastHome.selected(SettingsActivity.this, rebuild);
             }});
         }
 
@@ -447,6 +465,59 @@ public class SettingsActivity extends Activity {
                 "Home Redirect restarts by itself and finishes setting up.");
     }
 
+    /**
+     * Instant Home with another app as the always-on VPN: Home Redirect can't start the helper
+     * itself, so offer the two ways round it. 1: keep always-on and start it from another device
+     * after each restart. 2: switch always-on off and let Home Redirect keep the VPN on instead
+     * (it switches it on once the helper is running, and whenever it's off).
+     */
+    void alwaysOnChoices() {
+        final String vpn = TvSetup.alwaysOnVpn(this);
+        if (vpn == null) {
+            FastHome.selected(this, rebuild);
+            return;
+        }
+        final String connect = "adb connect " + ipOrPlaceholder() + ":5555";
+        final Runnable keepAlwaysOn = new Runnable() { @Override public void run() {
+            codeDialog("Keep your VPN always-on",
+                    "After each restart, run these on a computer or phone on the same Wi-Fi:",
+                    new String[]{connect, FastHome.COMMAND},
+                    "Home is instant a few seconds later. A computer or server that's always on "
+                            + "can run them for you.");
+        }};
+        // Keeping the VPN on needs an app that can be asked to connect from outside (Tailscale can).
+        if (!TvSetup.canAskToConnect(this, vpn)) {
+            TvSetup.dialog(this, "Instant Home and your VPN",
+                    "Your VPN is set as always-on, so Home Redirect can't start instant Home by itself. "
+                            + "Home still goes to your launcher, with the short loading screen.\n\n"
+                            + "To use instant Home, start it from a computer or phone after each restart.",
+                    "Show me how", keepAlwaysOn);
+            return;
+        }
+        TvSetup.dialog2(this, "Instant Home and your VPN",
+                "Your VPN is set as always-on, so Home Redirect can't start instant Home by itself. "
+                        + "Home still goes to your launcher, with the short loading screen.\n\n"
+                        + "To use instant Home, you can:\n\n"
+                        + "\u2022 Keep your VPN always-on, and start instant Home from a computer or phone "
+                        + "after each restart.\n\n"
+                        + "\u2022 Turn off always-on, and Home Redirect will restart your VPN for you. Instant "
+                        + "Home then starts by itself after each restart, and your VPN restarts a few seconds "
+                        + "after your home screen appears.",
+                "Keep always-on", keepAlwaysOn,
+                "Turn off always-on", new Runnable() { @Override public void run() {
+                    FastHome.setKeptVpn(SettingsActivity.this, vpn, true);
+                    build();
+                    boolean lockdown = Settings.Secure.getInt(getContentResolver(), "always_on_vpn_lockdown", 0) == 1;
+                    codeDialog("Turn off always-on",
+                            "Home Redirect will now restart your VPN whenever it's off. To finish, turn off "
+                                    + "always-on once, from a computer on the same Wi-Fi:",
+                            new String[]{connect, "adb shell settings delete secure always_on_vpn_app"},
+                            "Then restart the TV (Settings > My Fire TV > Restart). To undo, switch Keep VPN on off here."
+                                    + (lockdown ? " Your TV will no longer block the internet while your VPN"
+                                    + " is off." : ""));
+                }});
+    }
+
     /** A popup with commands in a left-aligned code box, so they're easy to read and type. */
     private void codeDialog(String title, String intro, String[] commands, String outro) {
         LinearLayout v = new LinearLayout(this);
@@ -520,6 +591,8 @@ public class SettingsActivity extends Activity {
             r.setPadding(dp(18), 0, dp(18), 0);
             TextView l = text(r, label, 16, DIM, REGULAR);
             l.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            l.setSingleLine(true);
+            l.setEllipsize(android.text.TextUtils.TruncateAt.END);
             text(r, "\u2713", 18, WORKING, MEDIUM);
             list.addView(r, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(34)));
             return;
@@ -543,8 +616,12 @@ public class SettingsActivity extends Activity {
         r.setClickable(true);
         final TextView l = text(r, label, 17, TEXT, REGULAR);
         l.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        l.setSingleLine(true);                       // rows are one line high: a long label ends in an ellipsis
+        l.setEllipsize(android.text.TextUtils.TruncateAt.END);
         final int valueColour = attention ? NEEDS : DIM;
         final TextView v = text(r, value, 16, valueColour, REGULAR);
+        v.setSingleLine(true);
+        v.setPadding(dp(12), 0, 0, 0);
         final GradientDrawable lit = round(Color.WHITE, 10);
         r.setOnFocusChangeListener(new View.OnFocusChangeListener() {
             @Override public void onFocusChange(View view, boolean has) {
