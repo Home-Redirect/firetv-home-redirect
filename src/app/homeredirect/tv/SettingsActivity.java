@@ -53,6 +53,7 @@ public class SettingsActivity extends Activity {
     private LinearLayout rows;                      // where row() adds to
     private String focusKey;
     private boolean checkingNow;                    // a Check now is in progress
+    private TvSetup tvSetup;                        // "Set up on this TV"
 
     @Override
     protected void onCreate(Bundle b) {
@@ -115,6 +116,7 @@ public class SettingsActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        TvSetup.reconnectVpn(this);                 // after Set up on this TV, if it disconnected a VPN
         build();
         if (Updates.dueForCheck(this)) {
             new Thread(new Runnable() { @Override public void run() {
@@ -206,6 +208,9 @@ public class SettingsActivity extends Activity {
             header("Setup");
         }
         if (!computerDone) {
+            row("setup:tv", "Set up on this TV", "Set up", true, new Runnable() { public void run() {
+                tvSetup().start();
+            }});
             row("setup:computer", "Set up with a computer", "Set up", true, new Runnable() { public void run() {
                 computerSetup();
             }});
@@ -234,6 +239,17 @@ public class SettingsActivity extends Activity {
     }
 
     // ================================================================== actions
+
+    private TvSetup tvSetup() {
+        if (tvSetup == null) tvSetup = new TvSetup(this, new Runnable() { public void run() { computerSetup(); } });
+        return tvSetup;
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request == TvSetup.VPN_REQUEST) tvSetup().vpnAnswered(result == RESULT_OK);
+    }
 
     private void chooseLauncher(String current) {
         final List<String> choices = Launchers.choices(this);
