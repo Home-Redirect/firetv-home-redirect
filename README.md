@@ -2,7 +2,7 @@
 
 Make the Home button on a Fire TV open **your** launcher (Monet, Projectivy, FLauncher, or any other) instead of Amazon's home screen. No root needed.
 
-Fire OS ignores the "default home app" setting, so a third-party launcher normally only shows when you open it yourself. Home Redirect watches for Amazon's home screen coming up and sends you straight to your launcher instead, behind a black screen (with an optional loading animation) so you don't see the Amazon home flash past.
+Fire OS ignores the "default home app" setting, so a third-party launcher normally only shows when you open it yourself. Home Redirect watches for Amazon's home screen coming up and sends you straight to your launcher instead, behind a black screen so you don't see the Amazon home flash past.
 
 ## Quick setup
 
@@ -38,7 +38,6 @@ Home Redirect then opens on your TV and switches itself on.
 - Only the Home button is redirected. Fire TV Settings (from your launcher or the remote's Settings button) and the quick menu (hold Home) work as normal.
 - Fast: it reacts the instant Home is pressed, before Amazon's home screen is drawn.
 - Handles slow-closing apps (video players, YouTube clients) without flashing the app you just left.
-- Optional loading animation on the black screen: the app logo, a plain spinner, or nothing.
 - Ignores remote presses during the black screen, so pressing OK can't open something on the hidden Amazon home.
 - Covers Back-to-home and waking from sleep, not just the Home button.
 - Repairs itself: opening the app switches the redirect back on if Android turned it off.
@@ -107,7 +106,7 @@ Once everything is set up, it shows **Setup complete ✓**. If anything is missi
 
 ## What you'll see
 
-Pressing Home opens your launcher straight away, with no black screen, once **instant Home** is running (below). Without it, Home shows a short black screen, then your launcher. That black moment is Fire OS switching screens; it happens before any app is told Home was pressed, so a normal app can't remove it. After heavy apps it can take a second or two, which is when the optional loading animation appears.
+Pressing Home opens your launcher straight away, with no black screen, once **instant Home** is running (below). Without it, Home shows a short black screen, then your launcher. That black moment is Fire OS switching screens; it happens before any app is told Home was pressed, so a normal app can't remove it. After heavy apps it can take a second or two.
 
 ## Instant Home
 
