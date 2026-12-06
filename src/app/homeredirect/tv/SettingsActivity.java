@@ -152,7 +152,6 @@ public class SettingsActivity extends Activity {
         final String target = Prefs.target(this);
         final String pkg = getPackageName();
         final boolean on = Prefs.enabled(this);
-        final String loader = Prefs.loader(this);
         PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
 
         // Switch the redirect service back on by itself if it was turned off (needs Auto-repair).
@@ -172,15 +171,6 @@ public class SettingsActivity extends Activity {
             Prefs.get(SettingsActivity.this).edit().putBoolean(Prefs.KEY_ENABLED, !on).apply();
             redirectChanged(target, !on);
             FastHome.redirectChanged(SettingsActivity.this, !on);   // instant Home goes with it
-            build();
-        }});
-        // Selecting it steps through: app logo -> spinner -> off.
-        String next = Prefs.LOADER_LOGO.equals(loader) ? Prefs.LOADER_SPINNER
-                : Prefs.LOADER_SPINNER.equals(loader) ? Prefs.LOADER_OFF : Prefs.LOADER_LOGO;
-        final String nextLoader = next;
-        row("spinner", "Loading animation", Prefs.LOADER_LOGO.equals(loader) ? "App logo"
-                : Prefs.LOADER_SPINNER.equals(loader) ? "Spinner" : "Off", false, new Runnable() { public void run() {
-            Prefs.get(SettingsActivity.this).edit().putString(Prefs.KEY_LOADER, nextLoader).apply();
             build();
         }});
 

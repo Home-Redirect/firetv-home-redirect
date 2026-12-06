@@ -8,7 +8,6 @@ import android.content.Context;
 import android.content.IntentFilter;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.content.res.ColorStateList;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
@@ -29,7 +28,6 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.widget.ProgressBar;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
@@ -49,7 +47,7 @@ import java.util.regex.Pattern;
  *       instant Home is pressed, often a second before anything is drawn;
  *     - accessibility window events: the built-in home activity appearing (also catches
  *       Back to home and waking from sleep).
- *  2. Put a black cover over the screen straight away (with the logo animation if it takes a moment).
+ *  2. Put a black cover over the screen straight away.
  *  3. Open the chosen launcher once the built-in home has settled (opening it any earlier
  *     makes Fire OS stall for ~0.5 s), then keep checking until the launcher is really in
  *     front, re-opening it if the built-in home pops back on top.
@@ -73,7 +71,6 @@ public class RedirectService extends AccessibilityService
     private static final long RELAUNCH_GAP = 350;      // minimum gap between re-opens
     private static final long HOLD_AFTER_ARRIVAL = 450;// let Fire OS finish its fade first
     private static final long COVER_LIMIT = 3500;      // the cover never stays longer than this
-    private static final long LOADER_DELAY = 250;      // no animation flicker on quick switches
 
     private static final Pattern START_LINE =
             Pattern.compile("START u\\d+ \\{.*category\\.HOME.*cmp=([\\w.]+)/.*from uid (\\d+)");
@@ -100,8 +97,6 @@ public class RedirectService extends AccessibilityService
     // cover
     private WindowManager wm;
     private FrameLayout cover;
-    private LoaderView logo;                        // the app logo, breathing
-    private ProgressBar spinner;                    // or a plain spinner
     private boolean coverShown;
     private int keysIgnored;                        // remote presses swallowed under the cover
 
@@ -531,17 +526,6 @@ public class RedirectService extends AccessibilityService
             if (cover == null) {
                 cover = new FrameLayout(this);
                 cover.setBackgroundColor(Color.BLACK);
-                float dp = getResources().getDisplayMetrics().density;
-                spinner = new ProgressBar(this);
-                spinner.setIndeterminate(true);
-                spinner.setIndeterminateTintList(ColorStateList.valueOf(Color.argb(220, 255, 255, 255)));
-                cover.addView(spinner, new FrameLayout.LayoutParams((int) (56 * dp), (int) (56 * dp), Gravity.CENTER));
-                logo = new LoaderView(this);
-                cover.addView(logo, new FrameLayout.LayoutParams((int) (104 * dp), (int) (104 * dp), Gravity.CENTER));
-            }
-            for (View v : new View[]{spinner, logo}) {
-                v.animate().cancel();
-                v.setVisibility(View.INVISIBLE);
             }
             WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
                     WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
@@ -555,26 +539,12 @@ public class RedirectService extends AccessibilityService
             wm.addView(cover, lp);
             coverShown = true;
             filterKeys(true);
-            if (!Prefs.LOADER_OFF.equals(Prefs.loader(this))) main.postDelayed(showLoader, LOADER_DELAY);
         } catch (Exception ex) {
             Log.w(TAG, "could not show cover", ex);
         }
     }
 
-    private final Runnable showLoader = new Runnable() { @Override public void run() {
-        if (!coverShown) return;
-        View v = spinner;
-        if (Prefs.LOADER_LOGO.equals(Prefs.loader(RedirectService.this))) {
-            logo.restart();
-            v = logo;
-        }
-        v.setAlpha(0f);
-        v.setVisibility(View.VISIBLE);
-        v.animate().alpha(1f).setDuration(200).start();
-    }};
-
     private void removeCover() {
-        main.removeCallbacks(showLoader);
         if (!coverShown) return;
         if (!noticeShown) filterKeys(false);
         try {
