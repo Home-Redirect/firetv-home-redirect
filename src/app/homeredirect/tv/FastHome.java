@@ -44,6 +44,11 @@ final class FastHome {
     private static final String DIR = "/data/local/tmp/homeredirect";
     private static final String KEY_WORKED = "fast_home_worked";       // it started at least once
     private static final String STARTED = "FAST_STARTED", RELEASED = "FAST_RELEASED";
+    /** With an always-on VPN: start instant Home from another device (a computer, phone or server). */
+    static final String COMMAND = "adb shell \"content read --uri content://app.homeredirect.tv/instant | sh\"";
+    /** Keep my VPN on: the VPN app Home Redirect switches on after the helper starts (instead of always-on). */
+    static final String KEY_KEEP_VPN = "keep_vpn", KEY_KEEP_VPN_ON = "keep_vpn_on";
+    private static final long KEEP_EVERY = 120000;
     /** Waits before each automatic restart after the helper stopped unexpectedly; then it gives up. */
     private static final long[] RETRY = {5000, 30000, 120000, 600000};
 
@@ -61,6 +66,7 @@ final class FastHome {
     private static volatile boolean connected;
     private static volatile Socket socket;
     private static volatile Runnable listener;          // the settings screen, to refresh itself
+    private static boolean keeping;                     // the keep-my-VPN-on check is scheduled
 
     private FastHome() {}
 
@@ -80,6 +86,22 @@ final class FastHome {
     }
 
     /**
+     * Has the user allowed our connection request? Only reads the setting. VpnService.prepare()
+     * must not be used just to check: for an app that's already allowed, Android also takes the
+     * VPN slot for it, which drops a connected VPN such as Tailscale (unless it's always-on).
+     */
+    @SuppressWarnings("deprecation")   // checkOpNoThrow: its replacement needs API 29
+    static boolean vpnAllowed(Context c) {
+        try {
+            android.app.AppOpsManager ops = (android.app.AppOpsManager) c.getSystemService(Context.APP_OPS_SERVICE);
+            return ops != null && ops.checkOpNoThrow("android:activate_vpn", android.os.Process.myUid(),
+                    c.getPackageName()) == android.app.AppOpsManager.MODE_ALLOWED;
+        } catch (Exception e) {
+            return Prefs.get(c).getBoolean(KEY_WORKED, false);   // can't tell: assume it's still allowed
+        }
+    }
+
+    /**
      * READY when it can start by itself; otherwise what's in the way: SETUP (never started here, or
      * the connection request isn't allowed: needs the user once), ADB_OFF, VPN_BLOCKED (another app
      * is the always-on VPN).
@@ -88,11 +110,7 @@ final class FastHome {
         if (TvSetup.alwaysOnVpn(c) != null) return VPN_BLOCKED;
         if (!TvSetup.adbOn(c)) return ADB_OFF;
         if (!Prefs.get(c).getBoolean(KEY_WORKED, false)) return SETUP;
-        try {
-            if (VpnService.prepare(c) != null) return SETUP;
-        } catch (Exception e) {
-            return VPN_BLOCKED;
-        }
+        if (!vpnAllowed(c)) return SETUP;
         return READY;
     }
 
@@ -112,8 +130,52 @@ final class FastHome {
                 watcher.setDaemon(true);
                 watcher.start();
             }
+            if (!keeping) {
+                keeping = true;
+                new Handler(Looper.getMainLooper()).postDelayed(keeper, 60000);
+            }
             lock.notifyAll();
         }
+    }
+
+    // ------------------------------------------------------------------ keep my VPN on
+
+    /** The VPN app to keep on, or null if Keep my VPN on is off. */
+    static String keptVpn(Context c) {
+        android.content.SharedPreferences p = Prefs.get(c);
+        String pkg = p.getString(KEY_KEEP_VPN, null);
+        return pkg != null && pkg.length() > 0 && p.getBoolean(KEY_KEEP_VPN_ON, false) ? pkg : null;
+    }
+
+    /** Remember the user's VPN app and switch Keep my VPN on on or off. */
+    static void setKeptVpn(Context c, String pkg, boolean on) {
+        android.content.SharedPreferences.Editor e = Prefs.get(c).edit();
+        if (pkg != null) e.putString(KEY_KEEP_VPN, pkg);
+        e.putBoolean(KEY_KEEP_VPN_ON, on).apply();
+        Log.i(TAG, "keep my VPN on: " + (on ? "on (" + Prefs.get(c).getString(KEY_KEEP_VPN, "") + ")" : "off"));
+        if (on) keepVpnOn(c);
+    }
+
+    /** Every couple of minutes: switch the user's VPN back on if it's off. */
+    private static final Runnable keeper = new Runnable() { @Override public void run() {
+        Context c;
+        synchronized (lock) { c = app; }
+        if (c != null) keepVpnOn(c);
+        new Handler(Looper.getMainLooper()).postDelayed(this, KEEP_EVERY);
+    }};
+
+    /**
+     * Keep my VPN on (for people who switched off always-on so instant Home can start): switch
+     * their VPN app on if it isn't connected. Not while the helper is being started, since that
+     * needs the VPN slot for a moment (and switches it back on afterwards).
+     */
+    static void keepVpnOn(Context c) {
+        String pkg = keptVpn(c);
+        if (pkg == null || TvSetup.alwaysOnVpn(c) != null) return;   // always-on: Android keeps it on
+        synchronized (lock) { if (starting) return; }
+        if (TvSetup.otherVpn(c)) return;
+        Log.i(TAG, String.format(java.util.Locale.US, "keep my VPN on: %s is off, switching it on, %.1f s after boot", pkg, sinceBoot()));
+        TvSetup.reconnect(c, pkg, null);
     }
 
     /**
@@ -174,7 +236,7 @@ final class FastHome {
                     if (!s.equals(lastBlocker)) Log.i(TAG, "instant Home: can't start the helper (" + s
                             + "); Home goes through the normal redirect");
                     lastBlocker = s;
-                    idleLocked(60000);
+                    idleLocked(5000);   // look again soon: another device may start it (always-on VPN)
                     continue;
                 }
                 lastBlocker = null;
@@ -337,6 +399,7 @@ final class FastHome {
                     starting = false;
                     lock.notifyAll();
                 }
+                if (!hadVpn) keepVpnOn(c);   // Keep my VPN on: now the helper is running
                 changed();
                 if (result != null) result.done(started, started ? null : error != null ? error : out.trim());
             }
@@ -374,26 +437,36 @@ final class FastHome {
                 + "if alive; then echo " + STARTED + " $P; else echo FAST_FAILED: not running; fi";
     }
 
-    // ------------------------------------------------------------------ the settings screen
-
-    /** The Setup row's value, for a state other than READY. */
-    static String value(String state) {
-        if (VPN_BLOCKED.equals(state)) return "Unavailable";
-        return "Set up";
+    /**
+     * For COMMAND (SetupScript serves it): starts the helper from another device's ADB, for TVs
+     * where Home Redirect can't start it itself (an always-on VPN). Only while the redirect is on.
+     */
+    static String externalScript(Context c) {
+        if (!Prefs.enabled(c)) {
+            return "echo 'Redirect Home button is off in Home Redirect. Switch it on first.'\n";
+        }
+        return script(c, true)
+                .replace("echo " + STARTED + " $P", "echo 'Instant Home is running.'")
+                .replace("FAST_FAILED: ", "Instant Home did not start: ") + "\n";
     }
+
+    // ------------------------------------------------------------------ the settings screen
 
     /** The Setup row was selected. */
     static void selected(final Activity a, final Runnable refresh) {
         String s = state(a);
+        if (VPN_BLOCKED.equals(s) && a instanceof SettingsActivity && TvSetup.alwaysOnVpn(a) != null) {
+            ((SettingsActivity) a).alwaysOnChoices();   // the ways round it
+            return;
+        }
         if (VPN_BLOCKED.equals(s)) {
             String vpn = TvSetup.alwaysOnVpn(a);
-            String name = vpn == null ? "Another app" : TvSetup.label(a, vpn);
             Log.i(TAG, "instant Home: blocked by always-on VPN " + vpn);
             TvSetup.dialog(a, "Instant Home isn't available",
-                    name + " is set as an always-on VPN on this TV. While it is, Fire TV won't let any other "
+                    "Your VPN is set as always-on on this TV. While it is, Fire TV won't let any other "
                             + "app make even a brief connection, so Home Redirect can't start the helper that "
                             + "makes Home instant.\n\nNothing else changes: Home still goes to your launcher, "
-                            + "with the short black screen.", null, null);
+                            + "with the short loading screen.", null, null);
             return;
         }
         if (ADB_OFF.equals(s)) {
@@ -414,8 +487,8 @@ final class FastHome {
                         + "still opens Fire TV's quick menu.\n\n"
                         + "It runs a small helper on your TV, started through the same brief, private connection "
                         + "as Set up on this TV. After the TV restarts it starts again by itself; until then, Home "
-                        + "works the usual way. If you ever need to, hold Back for 10 seconds to pause it until "
-                        + "the TV restarts.\n\n"
+                        + "works the usual way. If you ever need to, hold Back for 10 seconds: that switches "
+                        + "Redirect Home button off until you switch it on again.\n\n"
                         + "If your TV asks for a Connection request or \"Allow USB debugging?\", select OK "
                         + "(and tick Always allow)." + vpnNote,
                 "Set up", new Runnable() { @Override public void run() { askForVpn(a, refresh); } });
@@ -424,6 +497,10 @@ final class FastHome {
     private static Runnable pendingRefresh;
 
     private static void askForVpn(Activity a, Runnable refresh) {
+        if (vpnAllowed(a)) {   // already allowed: don't call prepare(), which would drop a connected VPN now
+            startByUser(a, refresh);
+            return;
+        }
         Intent ask;
         try {
             ask = VpnService.prepare(a);
