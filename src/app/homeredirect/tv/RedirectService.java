@@ -304,8 +304,13 @@ public class RedirectService extends AccessibilityService
         if (redirecting) finishRedirect();
         Intent i = Launchers.openIntent(this, target);
         if (i == null) return;
+        // No cover here, so fade like a real Home press: the current app
+        // fades out and the launcher fades in. (Fire OS plays no closing
+        // animation of its own when the launcher is brought back.)
+        i.setFlags(i.getFlags() & ~Intent.FLAG_ACTIVITY_NO_ANIMATION);
         try {
-            startActivity(i);
+            startActivity(i, android.app.ActivityOptions.makeCustomAnimation(this,
+                    android.R.anim.fade_in, android.R.anim.fade_out).toBundle());
             Log.i(TAG, "opening launcher (fast Home)");
             main.removeCallbacks(finishLater);
             main.postDelayed(afterFastHome, 1000);     // the update reminder, once the launcher is up
