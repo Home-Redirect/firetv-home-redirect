@@ -1,0 +1,495 @@
+package app.homeredirect.tv;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Context;
+import android.content.Intent;
+import android.net.VpnService;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.util.Log;
+import android.widget.Toast;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.util.ArrayList;
+import java.util.List;
+
+import app.homeredirect.tv.adb.AdbClient;
+import app.homeredirect.tv.adb.AdbVpnService;
+
+/**
+ * Instant Home: a small helper program (native/homekeyd.c, based on Stickman's remapd) that runs as
+ * the shell user and takes the remote for itself, so Fire OS never sees a short Home press. It tells
+ * us about each press over a local connection, and we open the launcher straight away. A held Home
+ * goes on to Fire OS (the quick menu). Holding Back for 10 seconds stops it and switches the
+ * redirect off, until the user switches it on again (the way out if the helper ever misbehaves).
+ * <p>
+ * It's part of the redirect, not a separate setting: while Redirect Home button is on, the helper
+ * runs whenever it can. Only shell can run it, so it's started through the TV's own ADB
+ * (adb/AdbVpnService), like Set up on this TV (which starts it the first time). It keeps running
+ * until the TV restarts; then this starts it again as soon as possible (when the redirect service
+ * connects, at boot, or when the app opens). Until it's running, and whenever it can't run, the
+ * normal redirect (the black cover) catches Home: the two never clash, because while the helper
+ * runs, Fire OS doesn't get short Home presses at all.
+ */
+final class FastHome {
+    static final int VPN_REQUEST = 44;
+    private static final String TAG = RedirectService.TAG;
+    private static final int PORT = 47811;              // native/homekeyd.c
+    private static final String DIR = "/data/local/tmp/homeredirect";
+    private static final String KEY_WORKED = "fast_home_worked";       // it started at least once
+    private static final String STARTED = "FAST_STARTED", RELEASED = "FAST_RELEASED";
+    /** Waits before each automatic restart after the helper stopped unexpectedly; then it gives up. */
+    private static final long[] RETRY = {5000, 30000, 120000, 600000};
+
+    /** What setup instant Home still needs, from state(). */
+    static final String READY = "ready", SETUP = "setup", ADB_OFF = "adb", VPN_BLOCKED = "vpn";
+
+    private static final Object lock = new Object();
+    private static Context app;
+    private static Thread watcher;
+    private static String why;                          // what asked for the latest check
+    private static boolean starting;
+    private static int retries;
+    private static long nextTry;
+    private static String lastBlocker;
+    private static volatile boolean connected;
+    private static volatile Socket socket;
+    private static volatile Runnable listener;          // the settings screen, to refresh itself
+
+    private FastHome() {}
+
+    static boolean running() { return connected; }
+    static void setListener(Runnable r) { listener = r; }
+
+    private static double sinceBoot() { return SystemClock.elapsedRealtime() / 1000.0; }
+
+    /** Instant Home runs whenever the redirect is on. */
+    private static boolean wanted(Context c) {
+        return Prefs.enabled(c);
+    }
+
+    private static void changed() {
+        Runnable r = listener;
+        if (r != null) new Handler(Looper.getMainLooper()).post(r);
+    }
+
+    /**
+     * READY when it can start by itself; otherwise what's in the way: SETUP (never started here, or
+     * the connection request isn't allowed: needs the user once), ADB_OFF, VPN_BLOCKED (another app
+     * is the always-on VPN).
+     */
+    static String state(Context c) {
+        if (TvSetup.alwaysOnVpn(c) != null) return VPN_BLOCKED;
+        if (!TvSetup.adbOn(c)) return ADB_OFF;
+        if (!Prefs.get(c).getBoolean(KEY_WORKED, false)) return SETUP;
+        try {
+            if (VpnService.prepare(c) != null) return SETUP;
+        } catch (Exception e) {
+            return VPN_BLOCKED;
+        }
+        return READY;
+    }
+
+    /**
+     * Make sure the helper is running if it should be: starts the watcher, which connects to the
+     * helper, or starts it if it isn't running. Cheap to call often.
+     */
+    static void ensure(Context c, String reason) {
+        synchronized (lock) {
+            if (app == null) app = c.getApplicationContext();
+            why = reason;
+            nextTry = 0;
+            retries = 0;
+            if (watcher == null) {
+                Log.i(TAG, String.format(java.util.Locale.US, "instant Home: first check (%s), %.1f s after boot", reason, sinceBoot()));
+                watcher = new Thread(new Runnable() { @Override public void run() { watch(); } }, "HomeRedirectFastHome");
+                watcher.setDaemon(true);
+                watcher.start();
+            }
+            lock.notifyAll();
+        }
+    }
+
+    /**
+     * After an app update: run the start script even if a helper is running, so an older one is
+     * replaced (the script only restarts it when the program has changed).
+     */
+    static void refresh(Context c) {
+        ensure(c, "app updated");
+        if (!wanted(c) || !READY.equals(state(c))) return;
+        if (!claim()) return;
+        start(c.getApplicationContext(), false, "app updated", null);
+    }
+
+    /** Redirect Home button was switched on or off in the settings. */
+    static void redirectChanged(Context c, boolean on) {
+        if (!on) {
+            stop(c);
+            return;
+        }
+        ensure(c, "redirect switched on");
+        if (!READY.equals(state(c)) || !claim()) return;
+        start(c.getApplicationContext(), true, "redirect switched on", null);
+    }
+
+    /** Set up on this TV started the helper. */
+    static void startedBySetup(Context c, String output) {
+        if (output == null || !output.contains(STARTED)) {
+            Log.i(TAG, "instant Home: not started by setup (" + output + ")");
+            return;
+        }
+        Prefs.get(c).edit().putBoolean(KEY_WORKED, true).apply();
+        Log.i(TAG, String.format(java.util.Locale.US, "instant Home: helper started by setup, %.1f s after boot", sinceBoot()));
+    }
+
+    private static boolean claim() {
+        synchronized (lock) {
+            if (starting) return false;
+            starting = true;
+            return true;
+        }
+    }
+
+    /** The watcher: stays connected to the helper while it's wanted, and (re)starts it when needed. */
+    private static void watch() {
+        for (;;) {
+            Context c;
+            synchronized (lock) { c = app; }
+            if (!wanted(c)) { idle(0); continue; }
+            if (connect(c)) { idle(300); continue; }   // returns when the connection ends
+            String reason;
+            synchronized (lock) {
+                if (starting) { idleLocked(500); continue; }
+                long wait = nextTry - SystemClock.elapsedRealtime();
+                if (wait > 0) { idleLocked(wait); continue; }
+                if (retries > RETRY.length) { idleLocked(0); continue; }   // gave up until the next ensure()
+                String s = state(c);
+                if (!READY.equals(s)) {
+                    if (!s.equals(lastBlocker)) Log.i(TAG, "instant Home: can't start the helper (" + s
+                            + "); Home goes through the normal redirect");
+                    lastBlocker = s;
+                    idleLocked(60000);
+                    continue;
+                }
+                lastBlocker = null;
+                reason = why == null ? "check" : why;
+                starting = true;
+            }
+            start(c, false, reason, null);
+            idle(500);
+        }
+    }
+
+    private static void idle(long ms) {
+        synchronized (lock) { idleLocked(ms); }
+    }
+
+    private static void idleLocked(long ms) {
+        try { lock.wait(ms); } catch (InterruptedException ignored) { }
+    }
+
+    /** Talks to the helper until the connection ends. False if it isn't running. */
+    private static boolean connect(Context c) {
+        Socket s = new Socket();
+        try {
+            s.connect(new InetSocketAddress("127.0.0.1", PORT), 500);
+        } catch (Exception e) {
+            try { s.close(); } catch (Exception ignored) { }
+            return false;
+        }
+        socket = s;
+        connected = true;
+        synchronized (lock) { retries = 0; nextTry = 0; }
+        Log.i(TAG, String.format(java.util.Locale.US, "instant Home: connected to the helper, %.1f s after boot", sinceBoot()));
+        changed();
+        boolean released = false;
+        try {
+            s.setTcpNoDelay(true);
+            BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream(), "UTF-8"));
+            OutputStream out = s.getOutputStream();
+            String line;
+            while ((line = in.readLine()) != null) {
+                if (line.equals("HOME")) {
+                    // Answer first: the helper hands the press to Fire OS if we don't, or say NO.
+                    boolean ok = RedirectService.takeHomeFromHelper();
+                    out.write((ok ? "OK\n" : "NO\n").getBytes("UTF-8"));
+                    out.flush();
+                } else if (line.equals("RELEASED")) {
+                    released = true;
+                }
+            }
+        } catch (Exception e) {
+            // the helper stopped, or we closed the connection
+        } finally {
+            try { s.close(); } catch (Exception ignored) { }
+            socket = null;
+            connected = false;
+        }
+        if (released) {
+            releasedByBack(c);
+        } else if (wanted(c)) {
+            synchronized (lock) {
+                if (starting) {
+                    // our own start script is replacing it (after an app update): just reconnect
+                    Log.i(TAG, "instant Home: the helper is being replaced");
+                    return true;
+                }
+                long wait = retries < RETRY.length ? RETRY[retries] : 0;
+                retries++;
+                nextTry = SystemClock.elapsedRealtime() + wait;
+                why = "helper stopped";
+                Log.i(TAG, "instant Home: the helper stopped unexpectedly"
+                        + (retries <= RETRY.length ? "; starting it again in " + wait / 1000 + " s" : "; giving up until the app is opened"));
+            }
+        }
+        changed();
+        return true;
+    }
+
+    /**
+     * The user held Back for 10 seconds (the helper has let go of the remote): switch the redirect
+     * off, so nothing starts the helper again, even after a restart, until they switch it back on.
+     * The launcher's own service is paused too, as when the redirect is switched off by hand.
+     */
+    private static void releasedByBack(final Context c) {
+        Log.i(TAG, "instant Home: Back held for 10 seconds, switching the redirect off");
+        Prefs.get(c).edit().putBoolean(Prefs.KEY_ENABLED, false).apply();
+        android.content.ComponentName svc = Launchers.accessibilityService(c, Prefs.target(c));
+        if (svc != null && Repair.isOn(c, svc) && Repair.allowed(c) && Repair.set(c, svc, false)) {
+            Prefs.get(c).edit().putBoolean(Prefs.KEY_FEATURES_PAUSED, true).apply();
+        }
+        new Handler(Looper.getMainLooper()).post(new Runnable() { @Override public void run() {
+            Toast.makeText(c, "Home Redirect switched off. Switch Redirect Home button on again in Home Redirect.",
+                    Toast.LENGTH_LONG).show();
+        }});
+        changed();
+    }
+
+    /** Stop the helper: it gives the remote back to Fire OS. */
+    private static void stop(Context c) {
+        final Socket s = socket;
+        Log.i(TAG, "instant Home: stopping the helper (redirect switched off)");
+        new Thread(new Runnable() { @Override public void run() {
+            try {
+                if (s != null) {
+                    s.getOutputStream().write("STOP\n".getBytes("UTF-8"));
+                    s.getOutputStream().flush();
+                } else {
+                    // not connected to it: connect just to stop it, in case it's running anyway
+                    Socket t = new Socket();
+                    t.connect(new InetSocketAddress("127.0.0.1", PORT), 500);
+                    t.getOutputStream().write("STOP\n".getBytes("UTF-8"));
+                    t.close();
+                }
+            } catch (Exception ignored) {
+            }
+        }}, "HomeRedirectFastHomeOff").start();
+        changed();
+    }
+
+    interface Result { void done(boolean ok, String error); }
+
+    /**
+     * Starts the helper through the TV's own ADB. byUser: the user just switched it on or set it
+     * up, so a past Back hold no longer counts. The caller has set starting. The callback runs on the main thread.
+     */
+    private static void start(final Context c, final boolean byUser, final String reason, final Result result) {
+        changed();
+        final long t0 = SystemClock.elapsedRealtime();
+        final boolean hadVpn = TvSetup.otherVpn(c);
+        Log.i(TAG, String.format(java.util.Locale.US, "instant Home: starting the helper (%s), %.1f s after boot%s",
+                reason, sinceBoot(), hadVpn ? "; a VPN is connected and will be switched back on" : ""));
+        List<String> commands = new ArrayList<String>();
+        if (hadVpn) commands.add("appops query-op ACTIVATE_VPN allow");
+        commands.add(script(c, byUser));
+        boolean ok = AdbVpnService.run(c, commands, "Starting instant Home", new AdbVpnService.Callback() {
+            @Override public void done(List<String> outputs, String error) {
+                String out = outputs.size() > (hadVpn ? 1 : 0) ? outputs.get(hadVpn ? 1 : 0) : "";
+                long took = SystemClock.elapsedRealtime() - t0;
+                boolean started = error == null && out.contains(STARTED);
+                if (started) {
+                    Prefs.get(c).edit().putBoolean(KEY_WORKED, true).apply();
+                    Log.i(TAG, String.format(java.util.Locale.US,
+                            "instant Home: helper running, %.1f s after boot (starting took %d ms)", sinceBoot(), took));
+                } else if (out.contains(RELEASED)) {
+                    Log.i(TAG, "instant Home: not started, Back was held for 10 seconds (while Home Redirect wasn't listening)");
+                    releasedByBack(c);
+                } else {
+                    Log.i(TAG, "instant Home: the helper didn't start (" + (error != null ? error : out.replace('\n', ' '))
+                            + ", " + took + " ms)");
+                    synchronized (lock) {
+                        long wait = retries < RETRY.length ? RETRY[retries] : 0;
+                        retries++;
+                        nextTry = SystemClock.elapsedRealtime() + wait;
+                    }
+                }
+                if (hadVpn) {
+                    String pkg = TvSetup.vpnToReconnect(c, outputs.isEmpty() ? null : outputs.get(0));
+                    TvSetup.reconnect(c, pkg, c instanceof Activity ? (Activity) c : null);
+                }
+                synchronized (lock) {
+                    starting = false;
+                    lock.notifyAll();
+                }
+                changed();
+                if (result != null) result.done(started, started ? null : error != null ? error : out.trim());
+            }
+        });
+        if (!ok) {
+            Log.i(TAG, "instant Home: couldn't start the connection (busy, or not allowed)");
+            synchronized (lock) {
+                starting = false;
+                nextTry = SystemClock.elapsedRealtime() + 10000;
+            }
+            changed();
+            if (result != null) new Handler(Looper.getMainLooper()).post(new Runnable() { @Override public void run() {
+                result.done(false, "busy");
+            }});
+        }
+    }
+
+    /**
+     * Copies the helper out of the app (Android unpacks it as a library) to where the shell user
+     * keeps files, replaces a running older copy, and starts it in its own session so it outlives
+     * the ADB connection. Prints FAST_STARTED, or FAST_RELEASED when Back was held and the user
+     * hasn't switched the redirect on since (the helper leaves a "released" file).
+     */
+    static String script(Context c, boolean byUser) {
+        String lib = c.getApplicationInfo().nativeLibraryDir + "/libhomekeyd.so";
+        return "D=" + DIR + "; mkdir -p $D && cd $D || { echo FAST_FAILED: no folder; exit 0; }; "
+                + (byUser ? "rm -f released; "
+                        : "[ -f released ] && { echo " + RELEASED + "; exit 0; }; ")
+                + "alive() { P=$(cat homekeyd.pid 2>/dev/null); [ -n \"$P\" ] && [ \"$(cat /proc/$P/comm 2>/dev/null)\" = homekeyd ]; }; "
+                + "NEW=0; cmp -s '" + lib + "' homekeyd || { cp '" + lib + "' homekeyd.new && chmod 755 homekeyd.new "
+                + "&& mv homekeyd.new homekeyd && NEW=1; }; "
+                + "if alive && [ $NEW = 1 ]; then kill $P; sleep 0.5; fi; "
+                + "alive || { setsid nohup ./homekeyd </dev/null >/dev/null 2>&1 & }; "
+                + "i=0; while [ $i -lt 30 ] && ! alive; do sleep 0.1; i=$((i+1)); done; "
+                + "if alive; then echo " + STARTED + " $P; else echo FAST_FAILED: not running; fi";
+    }
+
+    // ------------------------------------------------------------------ the settings screen
+
+    /** The Setup row's value, for a state other than READY. */
+    static String value(String state) {
+        if (VPN_BLOCKED.equals(state)) return "Unavailable";
+        return "Set up";
+    }
+
+    /** The Setup row was selected. */
+    static void selected(final Activity a, final Runnable refresh) {
+        String s = state(a);
+        if (VPN_BLOCKED.equals(s)) {
+            String vpn = TvSetup.alwaysOnVpn(a);
+            String name = vpn == null ? "Another app" : TvSetup.label(a, vpn);
+            Log.i(TAG, "instant Home: blocked by always-on VPN " + vpn);
+            TvSetup.dialog(a, "Instant Home isn't available",
+                    name + " is set as an always-on VPN on this TV. While it is, Fire TV won't let any other "
+                            + "app make even a brief connection, so Home Redirect can't start the helper that "
+                            + "makes Home instant.\n\nNothing else changes: Home still goes to your launcher, "
+                            + "with the short black screen.", null, null);
+            return;
+        }
+        if (ADB_OFF.equals(s)) {
+            TvSetup.dialog(a, "Turn on ADB debugging",
+                    "Instant Home runs a small helper on your TV, started through the TV's ADB debugging "
+                            + "setting, so that needs to stay on.\n\n"
+                            + "Go to Settings > My Fire TV > Developer options and turn on ADB debugging, then "
+                            + "come back here.",
+                    "Open Settings", new Runnable() { @Override public void run() { TvSetup.openDeveloperOptions(a); } });
+            return;
+        }
+        String vpnNote = TvSetup.otherVpn(a)
+                ? "\n\nYour VPN is disconnected for a moment each time the helper starts (after the TV restarts), "
+                        + "and Home Redirect switches it back on."
+                : "";
+        TvSetup.dialog(a, "Instant Home",
+                "Makes the Home button open your launcher straight away, with no black screen. Holding Home "
+                        + "still opens Fire TV's quick menu.\n\n"
+                        + "It runs a small helper on your TV, started through the same brief, private connection "
+                        + "as Set up on this TV. After the TV restarts it starts again by itself; until then, Home "
+                        + "works the usual way. If you ever need to, hold Back for 10 seconds to pause it until "
+                        + "the TV restarts.\n\n"
+                        + "If your TV asks for a Connection request or \"Allow USB debugging?\", select OK "
+                        + "(and tick Always allow)." + vpnNote,
+                "Set up", new Runnable() { @Override public void run() { askForVpn(a, refresh); } });
+    }
+
+    private static Runnable pendingRefresh;
+
+    private static void askForVpn(Activity a, Runnable refresh) {
+        Intent ask;
+        try {
+            ask = VpnService.prepare(a);
+        } catch (Exception e) {
+            failed(a, "This TV doesn't allow the connection Home Redirect needs.");
+            return;
+        }
+        if (ask == null) {
+            startByUser(a, refresh);
+            return;
+        }
+        pendingRefresh = refresh;
+        try {
+            a.startActivityForResult(ask, VPN_REQUEST);
+        } catch (Exception e) {
+            failed(a, "This TV doesn't allow the connection Home Redirect needs.");
+        }
+    }
+
+    /** From SettingsActivity.onActivityResult. */
+    static void vpnAnswered(Activity a, boolean ok) {
+        Runnable refresh = pendingRefresh;
+        pendingRefresh = null;
+        if (refresh == null) refresh = new Runnable() { @Override public void run() { } };
+        if (ok) startByUser(a, refresh);
+        else if (TvSetup.alwaysOnVpn(a) != null) selected(a, refresh);   // explains
+        else failed(a, "The connection request was turned down.");
+    }
+
+    private static void startByUser(final Activity a, final Runnable refresh) {
+        synchronized (lock) { if (app == null) app = a.getApplicationContext(); }
+        if (!claim()) {
+            Toast.makeText(a, "Instant Home is already starting", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final AlertDialog working = new AlertDialog.Builder(a, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Starting\u2026")
+                .setMessage("If your TV asks \"Allow USB debugging?\", tick Always allow from this computer, "
+                        + "then select OK.")
+                .setCancelable(false)
+                .show();
+        start(a, true, "set up from the settings", new Result() {
+            @Override public void done(boolean ok, String error) {
+                try { working.dismiss(); } catch (Exception ignored) { }
+                if (a.isFinishing() || a.isDestroyed()) return;
+                if (ok) {
+                    ensure(a, "set up");
+                    Toast.makeText(a, Prefs.enabled(a) ? "Instant Home is on. Press Home to try it."
+                            : "Instant Home is ready. Switch Redirect Home button on to use it.", Toast.LENGTH_LONG).show();
+                } else if (AdbClient.NO_ANSWER.equals(error)) {
+                    failed(a, "The TV didn't get an answer to \"Allow USB debugging?\". Turn ADB debugging off "
+                            + "and on again in Developer options, then try again and select OK.");
+                } else if (AdbVpnService.OTHER_VPN.equals(error)) {
+                    failed(a, "Another VPN app took over the connection while the helper was starting. Try again.");
+                } else if ("busy".equals(error)) {
+                    failed(a, "Home Redirect is busy with its connection. Try again in a moment.");
+                } else {
+                    failed(a, "The helper didn't start (" + error + ").");
+                }
+                refresh.run();
+            }
+        });
+    }
+
+    private static void failed(Activity a, String why) {
+        TvSetup.dialog(a, "Couldn't set up instant Home",
+                why + "\n\nHome still goes to your launcher the usual way.", null, null);
+    }
+}

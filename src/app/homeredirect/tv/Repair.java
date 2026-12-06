@@ -31,6 +31,10 @@ public class Repair extends BroadcastReceiver {
     public void onReceive(Context c, Intent i) {
         ensureServiceOn(c);
         ensureLauncherServiceOn(c);
+        // At boot it has usually been started already, when the redirect service connected.
+        // After an update, a helper that's still running is the old one: swap it for the new one.
+        if (Intent.ACTION_BOOT_COMPLETED.equals(i.getAction())) FastHome.ensure(c, "boot completed");
+        else FastHome.refresh(c);
     }
 
     static ComponentName mine(Context c) {
