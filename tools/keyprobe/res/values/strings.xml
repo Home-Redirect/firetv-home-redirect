@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Home key probe</string>
+    <string name="service_desc">Test tool: logs which remote buttons reach an accessibility service. Passes every press on unchanged.</string>
+</resources>
