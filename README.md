@@ -6,7 +6,7 @@ Make the Home button on a Fire TV open **your** launcher (Monet, Projectivy, FLa
 
 **[Download the latest APK](https://github.com/Home-Redirect/firetv-home-redirect/releases/latest/download/home-redirect.apk)** · [What's new](https://github.com/Home-Redirect/firetv-home-redirect/releases/latest) · On your Fire TV: Downloader code **7857609**
 
-Fire OS ignores the "default home app" setting, so a third-party launcher normally only shows when you open it yourself. Home Redirect watches for Amazon's home screen coming up and sends you straight to your launcher instead, behind a black screen (with the app logo) so you don't see the Amazon home flash past. With [Instant Home](#instant-home) there's no black screen at all.
+Fire OS ignores the "default home app" setting, so a third-party launcher normally only shows when you open it yourself. Home Redirect catches the Home button before Fire TV sees it and opens your launcher straight away ([Instant Home](#instant-home)). If you can't use Instant Home, or for anything it doesn't catch, Home Redirect covers Amazon's home with a short black screen and sends you to your launcher.
 
 ## Quick setup
 
@@ -49,7 +49,7 @@ If you uninstall it with the redirect still on, the Instant Home helper passes H
 - Only the Home button is redirected. Fire TV Settings (from your launcher or the remote's Settings button) works as normal.
 - **Instant Home**: catches Home before Fire TV sees it, so your launcher opens straight away with no black screen. See [Instant Home](#instant-home).
 - Holding Home still opens Fire TV's quick menu.
-- A backup for anything Instant Home doesn't catch, such as pressing Back out of an app onto Amazon's home, waking from sleep, starting up after a restart or power cut, or pressing Home in the first few seconds before the helper has started: a short black screen covers Amazon's home while your launcher opens.
+- A backup for when you can't use Instant Home, and for anything it doesn't catch, such as pressing Back out of an app onto Amazon's home, waking from sleep, starting up after a restart or power cut, or pressing Home in the first few seconds before the helper has started: a short black screen covers Amazon's home while your launcher opens.
   - It reacts before Amazon's home screen is drawn.
   - The app you just left doesn't flash back up, even slow-closing ones (video players, YouTube clients).
   - While the black screen covers Amazon's home (a second or so), remote presses are ignored, so pressing OK can't open something on it.
