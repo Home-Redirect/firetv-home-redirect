@@ -71,6 +71,18 @@ final class FastHome {
     private FastHome() {}
 
     static boolean running() { return connected; }
+
+    /** What the helper said about the remote: "ok ...", "notfound ...", "nocopy ...", "busy ..."; null if not connected. */
+    private static volatile String remote;
+    static final String NO_COPY = "nocopy", HELD_ELSEWHERE = "busy";
+
+    /** The first word of the helper's remote state while connected, or null. */
+    static String remoteState() {
+        String r = remote;
+        if (!connected || r == null) return null;
+        int sp = r.indexOf(' ');
+        return sp < 0 ? r : r.substring(0, sp);
+    }
     static void setListener(Runnable r) { listener = r; }
 
     private static double sinceBoot() { return SystemClock.elapsedRealtime() / 1000.0; }
@@ -284,6 +296,13 @@ final class FastHome {
                     out.flush();
                 } else if (line.equals("RELEASED")) {
                     released = true;
+                } else if (line.startsWith("REMOTE ")) {
+                    String r = line.substring(7);
+                    if (!r.equals(remote)) {
+                        remote = r;
+                        Log.i(TAG, "instant Home: remote " + r);
+                        changed();
+                    }
                 }
             }
         } catch (Exception e) {
@@ -292,6 +311,7 @@ final class FastHome {
             try { s.close(); } catch (Exception ignored) { }
             socket = null;
             connected = false;
+            remote = null;
         }
         if (released) {
             releasedByBack(c);
@@ -432,7 +452,7 @@ final class FastHome {
                 + "NEW=0; cmp -s '" + lib + "' homekeyd || { cp '" + lib + "' homekeyd.new && chmod 755 homekeyd.new "
                 + "&& mv homekeyd.new homekeyd && NEW=1; }; "
                 + "if alive && [ $NEW = 1 ]; then kill $P; sleep 0.5; fi; "
-                + "alive || { setsid nohup ./homekeyd </dev/null >/dev/null 2>&1 & }; "
+                + "alive || { rm -f state; setsid nohup ./homekeyd </dev/null >/dev/null 2>&1 & }; "
                 + "i=0; while [ $i -lt 30 ] && ! alive; do sleep 0.1; i=$((i+1)); done; "
                 + "if alive; then echo " + STARTED + " $P; else echo FAST_FAILED: not running; fi";
     }
@@ -445,10 +465,28 @@ final class FastHome {
         if (!Prefs.enabled(c)) {
             return "echo 'Redirect Home button is off in Home Redirect. Switch it on first.'\n";
         }
+        // Running isn't enough: wait (up to 3 s) for the helper to say whether it holds the remote.
+        String report = "i=0; while [ $i -lt 30 ]; do S=$(cat state 2>/dev/null); "
+                + "case \"$S\" in ''|starting*) sleep 0.1; i=$((i+1));; *) break;; esac; done; "
+                + "case \"$S\" in "
+                + "ok*) echo 'Instant Home is running.';; "
+                + "notfound*) echo \"Instant Home is running. It will take hold of your remote when you next press "
+                + "a button on it.\";; "
+                + "nocopy*) echo \"Instant Home can't work on this TV: Fire OS doesn't let it take hold of the "
+                + "remote. Home still goes to your launcher, with the short loading screen. Please let us know "
+                + "your Fire TV model: " + ISSUES + "\";; "
+                + "busy*) echo \"Instant Home can't take hold of the remote: another app is holding it (for "
+                + "example a button remapper). Remove that app, then run this again.\";; "
+                + "*) echo \"Instant Home started, but hasn't said yet whether it has your remote. Run this again "
+                + "in a moment to check.\";; "
+                + "esac";
         return script(c, true)
-                .replace("echo " + STARTED + " $P", "echo 'Instant Home is running.'")
+                .replace("echo " + STARTED + " $P", report)
                 .replace("FAST_FAILED: ", "Instant Home did not start: ") + "\n";
     }
+
+    /** Where people can report a TV instant Home doesn't work on. */
+    static final String ISSUES = "https://github.com/Home-Redirect/firetv-home-redirect/issues";
 
     // ------------------------------------------------------------------ the settings screen
 

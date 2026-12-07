@@ -199,7 +199,24 @@ public class SettingsActivity extends Activity {
         boolean computerDone = a11y && bg && repair && logs && kept;
         final String instant = computerDone && on ? FastHome.state(this) : FastHome.READY;
         final boolean vpnBlocked = FastHome.VPN_BLOCKED.equals(instant);
-        if (vpnBlocked && FastHome.running()) {
+        // The helper runs but can't hold the remote: say so, instead of letting it look like it works.
+        final String held = on ? FastHome.remoteState() : null;
+        if (FastHome.NO_COPY.equals(held)) {
+            row("instant", "Instant Home", "Unavailable", false, new Runnable() { public void run() {
+                TvSetup.dialog(SettingsActivity.this, "Instant Home",
+                        "This Fire TV doesn't let instant Home take hold of the remote, so it can't work here. "
+                                + "Home still goes to your launcher, with the short loading screen.\n\n"
+                                + "Please let us know your Fire TV model, so it can be looked into:\n"
+                                + FastHome.ISSUES, null, null);
+            }});
+        } else if (FastHome.HELD_ELSEWHERE.equals(held)) {
+            row("instant", "Instant Home", "Blocked", false, new Runnable() { public void run() {
+                TvSetup.dialog(SettingsActivity.this, "Instant Home",
+                        "Another app is holding the remote (for example a button remapper), so instant Home "
+                                + "can't. Home still goes to your launcher, with the short loading screen.\n\n"
+                                + "Remove or switch off that app, then restart your Fire TV.", null, null);
+            }});
+        } else if (vpnBlocked && FastHome.running()) {
             row("instant", "Instant Home", "On", false, new Runnable() { public void run() { alwaysOnChoices(); } });
         }
 

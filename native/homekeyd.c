@@ -61,6 +61,8 @@
 #define PID_PATH DIR_PATH "homekeyd.pid"
 #define RELEASED_PATH DIR_PATH "released"
 #define FORCE_UHID_PATH DIR_PATH "use-uhid"
+#define FORCE_NOCOPY_PATH DIR_PATH "no-copy"   /* for testing: act as if no copy can be made at all */
+#define STATE_PATH DIR_PATH "state"          /* the remote's state: ok, notfound, nocopy, busy (see try_grab) */
 #define PORT 47811
 #define REMOTE_NAME "Amazon Fire TV Remote"
 #define VIRT_PHYS "homeredirect/virtual"     /* our own virtual devices: never taken for the remote */
@@ -171,6 +173,13 @@ static void set_state(const char *fmt, ...) {
     alog("remote %s", state);
     char line[180]; snprintf(line, sizeof line, "REMOTE %s\n", state);
     send_all(line);
+    /* also in STATE_PATH, for the start script: "running" only counts once the remote is held */
+    int f = open(STATE_PATH ".new", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (f >= 0) {
+        if (write(f, line + 7, strlen(line + 7)) < 0) {}
+        close(f);
+        rename(STATE_PATH ".new", STATE_PATH);
+    }
 }
 
 static int listen_app(void) {
@@ -436,6 +445,7 @@ static void wake_tv(int cp) {
 /* The copy of the remote: same name, bus, vendor and product, so Fire OS applies the same key layout. */
 static int make_copy(int src, const char *name, int *uhid, char *uniq, size_t uniq_size) {
     *uhid = 0; uniq[0] = 0;
+    if (access(FORCE_NOCOPY_PATH, F_OK) == 0) { alog("no copy made (no-copy)"); return -1; }
     int forced = access(FORCE_UHID_PATH, F_OK) == 0;
     int fd = forced ? -1 : open("/dev/uinput", O_WRONLY | O_CLOEXEC | O_NONBLOCK);
     if (fd < 0) {
@@ -788,6 +798,7 @@ static void finish(void) {
     if (hstate == H_PASS) key_out(hcopy, hcode, 0);
     for (int i = 0; i < nrem; i++) if (rem[i].grabbed) ioctl(rem[i].fd, EVIOCGRAB, 0);
     unlink(PID_PATH);
+    unlink(STATE_PATH);
 }
 
 int main(int argc, char **argv) {
