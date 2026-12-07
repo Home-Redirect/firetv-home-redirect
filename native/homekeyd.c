@@ -7,8 +7,11 @@
  *
  * Shell can read input devices (group input) and make virtual ones (/dev/uinput, group net_bt_admin), so:
  *  1. Take the remote for ourselves (EVIOCGRAB): Fire OS no longer sees its presses directly.
- *  2. Make a virtual copy of it (same name and ids, so the same key layout applies) and pass every press
- *     on to the copy unchanged, except Home.
+ *     Every device with the remote's own name is taken, not just one: a Fire TV Cube (3rd gen) was seen
+ *     with two "Amazon Fire TV Remote" devices, and Home pressed on the one not taken went straight to
+ *     Fire OS (GitHub issue #1). Without one, the best remote-like device is taken (remote_pick.h).
+ *  2. Make a virtual copy of each (same name and ids, so the same key layout applies) and pass every press
+ *     on to its copy unchanged, except Home.
  *  3. Home let go within HOLD_MS: tell the app ("HOME" over TCP 127.0.0.1:PORT), which opens the launcher.
  *     Fire OS never sees that press, so its home screen never starts. If the app isn't connected, says
  *     "NO", or doesn't answer within ANSWER_MS, the press goes on to Fire OS after all, and the app's
@@ -57,12 +60,26 @@
 #define ANSWER_MS 400
 #define PANIC_MS 10000
 #define MAXCLIENT 4
+#define MAXREM 4                             /* remote devices held at once */
+#define MAXCOPY 6                            /* virtual copies kept (a sleeping remote keeps its copy) */
 #define NBITS (KEY_MAX + 1)
 
-static int rfd = -1, ufd = -1, wfd = -1, ino = -1, lfd = -1, logfd = -1;
-static int grabbed, grab_busy, held_score = -1, made;
-static char held_path[64], remote_name[128], made_for_name[128];
-static struct input_id held_id, made_for;
+static int wfd = -1, ino = -1, lfd = -1, logfd = -1;
+
+/* A remote device held, and the virtual copy its presses go on to. */
+struct rem {
+    int fd, copy, grabbed, busy, score;
+    char path[64], name[128];
+    struct input_id id;
+};
+static struct rem rem[MAXREM];
+static int nrem;                             /* rem[0..nrem-1] are in use */
+
+/* Virtual copies, kept while their remote sleeps so it gets the same one back when it returns. */
+struct copy { int fd, used; char name[128]; struct input_id id; };
+static struct copy copies[MAXCOPY];
+static int ncopy;
+
 static int rescan_now = 1;
 static long long next_rescan;
 static volatile sig_atomic_t quit;
@@ -73,9 +90,10 @@ static int clen[MAXCLIENT];
 
 enum { H_IDLE, H_WAIT, H_PASS };
 static int hstate, hcode;                   /* hcode: KEY_HOMEPAGE or KEY_HOME, whichever this remote sends */
+static int hcopy = -1;                      /* the copy of the remote Home was pressed on */
 static long long hdown_at;
 static long long answer_by;                 /* waiting for the app to answer HOME; 0 = not waiting */
-static int answer_code;
+static int answer_code, answer_copy = -1;
 static long long back_down_at;
 static char state[160];
 
@@ -162,14 +180,14 @@ static void accept_app(void) {
 }
 
 /* ---- the virtual devices ---- */
-static void emit(int type, int code, int value) {
-    if (ufd < 0) return;
+static void emit(int cp, int type, int code, int value) {
+    if (cp < 0 || cp >= ncopy || copies[cp].fd < 0) return;
     struct input_event ev; memset(&ev, 0, sizeof ev);
     ev.type = type; ev.code = code; ev.value = value;
-    if (write(ufd, &ev, sizeof ev) < 0) {}
+    if (write(copies[cp].fd, &ev, sizeof ev) < 0) {}
 }
-static void key_out(int code, int value) { emit(EV_KEY, code, value); emit(EV_SYN, SYN_REPORT, 0); }
-static void tap(int code) { key_out(code, 1); key_out(code, 0); }
+static void key_out(int cp, int code, int value) { emit(cp, EV_KEY, code, value); emit(cp, EV_SYN, SYN_REPORT, 0); }
+static void tap(int cp, int code) { key_out(cp, code, 1); key_out(cp, code, 0); }
 
 /* A press we keep from Fire OS wakes nothing, so wake the TV (or end the screensaver) ourselves, from a
  * one-key device of our own: KEY_WAKEUP does nothing when it's already awake. (Stickman's idea.) */
@@ -197,7 +215,7 @@ static void wake_tv(void) {
 }
 
 /* The copy of the remote: same name, bus, vendor and product, so Fire OS applies the same key layout. */
-static int make_copy(int src) {
+static int make_copy(int src, const char *name) {
     int fd = open("/dev/uinput", O_WRONLY | O_CLOEXEC | O_NONBLOCK);
     if (fd < 0) { alog("uinput: %s", strerror(errno)); return -1; }
     static unsigned char bits[NBITS / 8 + 1];
@@ -210,7 +228,7 @@ static int make_copy(int src) {
     ioctl(fd, UI_SET_PHYS, VIRT_PHYS);
     struct input_id id; memset(&id, 0, sizeof id); ioctl(src, EVIOCGID, &id);
     struct uinput_user_dev u; memset(&u, 0, sizeof u);
-    snprintf(u.name, sizeof u.name, "%s", remote_name[0] ? remote_name : REMOTE_NAME);
+    snprintf(u.name, sizeof u.name, "%s", name[0] ? name : REMOTE_NAME);
     u.id = id;
     if (write(fd, &u, sizeof u) != sizeof u || ioctl(fd, UI_DEV_CREATE) < 0) {
         alog("virtual remote not made: %s", strerror(errno)); close(fd); return -1;
@@ -250,16 +268,64 @@ static int any_key_down(int fd) {
     return 0;
 }
 
-static void lose_remote(const char *why) {
-    if (hstate == H_PASS) key_out(hcode, 0);        /* never leave Fire OS holding Home */
-    hstate = H_IDLE; back_down_at = 0;
-    if (rfd >= 0) { if (grabbed) ioctl(rfd, EVIOCGRAB, 0); close(rfd); }
-    rfd = -1; grabbed = 0; held_score = -1; held_path[0] = 0;
-    rescan_now = 1;
-    alog("%s", why);
+/* A copy for this remote: the one it had before it slept, if it's still there, or a new one. */
+static int copy_for(int src, const char *name, const struct input_id *id) {
+    int spare = -1;
+    for (int i = 0; i < ncopy; i++) {
+        struct copy *c = &copies[i];
+        if (c->used) continue;
+        if (!strcmp(c->name, name) && c->id.bustype == id->bustype
+                && c->id.vendor == id->vendor && c->id.product == id->product) { c->used = 1; return i; }
+        if (spare < 0) spare = i;
+    }
+    int fd = make_copy(src, name);
+    if (fd < 0) return -1;
+    int i;
+    if (ncopy < MAXCOPY) i = ncopy++;
+    else { i = spare; close(copies[i].fd); }       /* one no remote came back for (MAXCOPY > MAXREM) */
+    copies[i].fd = fd; copies[i].used = 1; copies[i].id = *id;
+    snprintf(copies[i].name, sizeof copies[i].name, "%s", name);
+    return i;
 }
 
-/* Looks at every input device and takes the best remote-like one, if it beats the one held. */
+static int held_score(void) {
+    int s = -1;
+    for (int i = 0; i < nrem; i++) if (rem[i].score > s) s = rem[i].score;
+    return s;
+}
+
+static void lose_remote(int i, const char *why) {
+    struct rem *r = &rem[i];
+    if (hcopy == r->copy) {
+        if (hstate == H_PASS) key_out(hcopy, hcode, 0);   /* never leave Fire OS holding Home */
+        hstate = H_IDLE;
+    }
+    back_down_at = 0;
+    if (r->fd >= 0) { if (r->grabbed) ioctl(r->fd, EVIOCGRAB, 0); close(r->fd); }
+    if (r->copy >= 0) copies[r->copy].used = 0;      /* kept for when it comes back */
+    alog("%s: %s", why, r->path);
+    rem[i] = rem[--nrem];
+    rescan_now = 1;
+}
+
+static void hold(int fd, int s, const char *path, const char *name, const struct input_id *id) {
+    struct rem *r = &rem[nrem];
+    memset(r, 0, sizeof *r);
+    r->fd = fd; r->score = s; r->id = *id;
+    snprintf(r->path, sizeof r->path, "%s", path);
+    snprintf(r->name, sizeof r->name, "%s", name);
+    alog("remote at %s \"%s\" (match %d)", path, name, s);
+    r->copy = copy_for(fd, name, id);
+    nrem++;
+}
+
+static int is_held(const char *path) {
+    for (int i = 0; i < nrem; i++) if (!strcmp(rem[i].path, path)) return 1;
+    return 0;
+}
+
+/* Looks at every input device. Takes every one with the remote's own name; failing that, the best
+ * remote-like one, if it beats the one held. */
 static void scan(void) {
     char seen[300] = ""; size_t sl = 0;
     int best_fd = -1, best = -1;
@@ -271,7 +337,7 @@ static void scan(void) {
     while ((e = readdir(d))) {
         if (strncmp(e->d_name, "event", 5)) continue;
         char path[64]; snprintf(path, sizeof path, "/dev/input/%s", e->d_name);
-        if (rfd >= 0 && !strcmp(path, held_path)) continue;
+        if (is_held(path)) continue;
         int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
         if (fd < 0) continue;
         char name[128]; memset(name, 0, sizeof name);
@@ -281,6 +347,13 @@ static void scan(void) {
         if (sl >= sizeof seen) sl = sizeof seen - 1;
         struct input_id id;
         int s = score(fd, name, &id);
+        if (s >= RP_KNOWN && nrem < MAXREM) {
+            /* the remote itself: take it alongside any others of its name, giving up a mere guess */
+            for (int i = nrem - 1; i >= 0; i--)
+                if (rem[i].score < RP_KNOWN) lose_remote(i, "the remote itself turned up");
+            hold(fd, s, path, name, &id);
+            continue;
+        }
         if (s > best) {
             if (best_fd >= 0) close(best_fd);
             best_fd = fd; best = s; best_id = id;
@@ -291,47 +364,46 @@ static void scan(void) {
         }
     }
     closedir(d);
-    if (best_fd < 0 || !rp_take_idle(held_score, best)) {
+    int held = held_score();
+    if (best_fd < 0 || held >= RP_KNOWN || !rp_take_idle(held, best)) {
         if (best_fd >= 0) close(best_fd);
-        if (rfd < 0) set_state("notfound %s", seen[0] ? seen : "-");
+        if (!nrem) set_state("notfound %s", seen[0] ? seen : "-");
         return;
     }
-    if (rfd >= 0) lose_remote("a better remote turned up");
-    rfd = best_fd; grabbed = 0; held_score = best; held_id = best_id;
-    snprintf(held_path, sizeof held_path, "%s", best_path);
-    snprintf(remote_name, sizeof remote_name, "%s", best_name);
-    alog("remote at %s \"%s\" (match %d)", held_path, remote_name, held_score);
-    /* the same remote coming back (it disconnects in standby) keeps its virtual copy */
-    if (made && (made_for.bustype != held_id.bustype || made_for.vendor != held_id.vendor
-                 || made_for.product != held_id.product || strcmp(made_for_name, remote_name))) {
-        if (ufd >= 0) { close(ufd); ufd = -1; }
-    }
-    if (ufd < 0) ufd = make_copy(rfd);
-    made = ufd >= 0; made_for = held_id; snprintf(made_for_name, sizeof made_for_name, "%s", remote_name);
-    if (ufd < 0) set_state("nocopy %s", remote_name);
+    while (nrem) lose_remote(nrem - 1, "a better remote turned up");
+    hold(best_fd, best, best_path, best_name, &best_id);
 }
 
 /* Taken only while no button is down: Fire OS saw that press start and must see it end. */
 static void try_grab(void) {
-    if (rfd < 0 || ufd < 0 || grabbed) return;
-    if (any_key_down(rfd)) return;
-    if (ioctl(rfd, EVIOCGRAB, 1) != 0) {
-        grab_busy = errno == EBUSY;
-        set_state("busy %s: %s", remote_name, strerror(errno));   /* EBUSY: another app holds it (Stickman?) */
-        return;
+    for (int i = 0; i < nrem; i++) {
+        struct rem *r = &rem[i];
+        if (r->grabbed || r->copy < 0) continue;
+        if (any_key_down(r->fd)) continue;
+        if (ioctl(r->fd, EVIOCGRAB, 1) != 0) {
+            r->busy = errno == EBUSY;                 /* EBUSY: another app holds it (Stickman?) */
+            continue;
+        }
+        if (any_key_down(r->fd)) { ioctl(r->fd, EVIOCGRAB, 0); continue; }
+        r->grabbed = 1; r->busy = 0;
     }
-    if (any_key_down(rfd)) { ioctl(rfd, EVIOCGRAB, 0); return; }
-    grabbed = 1; grab_busy = 0;
-    set_state("ok %s", remote_name);
+    if (!nrem) return;
+    int ok = 0;
+    for (int i = 0; i < nrem; i++) ok += rem[i].grabbed;
+    const struct rem *r = &rem[0];
+    for (int i = 0; i < nrem; i++) if (!rem[i].grabbed) { r = &rem[i]; break; }
+    if (ok == nrem) set_state(nrem > 1 ? "ok %s (%d)" : "ok %s", r->name, nrem);
+    else if (r->copy < 0) set_state("nocopy %s", r->name);
+    else if (r->busy) set_state("busy %s: %s", r->name, strerror(EBUSY));
 }
 
 /* ---- Home ---- */
-static void home_tapped(int code) {
+static void home_tapped(int cp, int code) {
     wake_tv();
     if (send_all("HOME\n") > 0) {
-        answer_by = now_ms() + ANSWER_MS; answer_code = code;
+        answer_by = now_ms() + ANSWER_MS; answer_code = code; answer_copy = cp;
     } else {
-        tap(code);
+        tap(cp, code);
         alog("Home -> Fire OS (app not connected)");
     }
 }
@@ -341,40 +413,41 @@ static void app_answered(const char *line) {
     long long took = now_ms() - (answer_by - ANSWER_MS);
     answer_by = 0;
     if (!strcmp(line, "OK")) { alog("Home -> launcher (app answered in %lld ms)", took); return; }
-    tap(answer_code);
+    tap(answer_copy, answer_code);
     alog("Home -> Fire OS (app said no)");
 }
 
-static void handle(struct input_event *ev) {
-    if (ev->type != EV_KEY) { if (grabbed) emit(ev->type, ev->code, ev->value); return; }
+static void handle(const struct rem *r, struct input_event *ev) {
+    int cp = r->copy;
+    if (ev->type != EV_KEY) { if (r->grabbed) emit(cp, ev->type, ev->code, ev->value); return; }
     int c = ev->code, v = ev->value;
     if (c == KEY_BACK) back_down_at = v == 1 ? now_ms() : v == 2 ? back_down_at : 0;
-    if (!grabbed) return;                           /* Fire OS sees it directly */
+    if (!r->grabbed) return;                        /* Fire OS sees it directly */
     if (c == KEY_HOMEPAGE || c == KEY_HOME) {
-        if (hstate == H_IDLE && v == 1) { hstate = H_WAIT; hcode = c; hdown_at = now_ms(); return; }
-        if (hstate == H_WAIT && c == hcode) {
-            if (v == 0) { hstate = H_IDLE; home_tapped(c); }
+        if (hstate == H_IDLE && v == 1) { hstate = H_WAIT; hcode = c; hcopy = cp; hdown_at = now_ms(); return; }
+        if (hstate == H_WAIT && c == hcode && cp == hcopy) {
+            if (v == 0) { hstate = H_IDLE; home_tapped(cp, c); }
             return;                                 /* repeats while we wait: swallowed */
         }
-        if (hstate == H_PASS && c == hcode) {
-            emit(EV_KEY, c, v);
+        if (hstate == H_PASS && c == hcode && cp == hcopy) {
+            emit(cp, EV_KEY, c, v);
             if (v == 0) hstate = H_IDLE;
             return;
         }
     }
-    emit(EV_KEY, c, v);
+    emit(cp, EV_KEY, c, v);
 }
 
 static void home_tick(void) {
     long long t = now_ms();
     if (hstate == H_WAIT && t - hdown_at >= HOLD_MS) {
         hstate = H_PASS;
-        key_out(hcode, 1);                          /* a hold: Fire OS takes it from here */
+        key_out(hcopy, hcode, 1);                   /* a hold: Fire OS takes it from here */
         alog("Home held -> Fire OS");
     }
     if (answer_by && t >= answer_by) {
         answer_by = 0;
-        tap(answer_code);
+        tap(answer_copy, answer_code);
         alog("Home -> Fire OS (app didn't answer)");
     }
 }
@@ -382,8 +455,8 @@ static void home_tick(void) {
 static void on_term(int sig) { (void)sig; quit = 1; }
 
 static void finish(void) {
-    if (hstate == H_PASS) key_out(hcode, 0);
-    if (rfd >= 0 && grabbed) ioctl(rfd, EVIOCGRAB, 0);
+    if (hstate == H_PASS) key_out(hcopy, hcode, 0);
+    for (int i = 0; i < nrem; i++) if (rem[i].grabbed) ioctl(rem[i].fd, EVIOCGRAB, 0);
     unlink(PID_PATH);
 }
 
@@ -403,38 +476,43 @@ int main(void) {
 
     while (!quit) {
         long long t = now_ms();
-        if (rescan_now || (held_score < RP_KNOWN && t >= next_rescan)) {
-            int had = rfd >= 0;
+        if (rescan_now || (held_score() < RP_KNOWN && t >= next_rescan)) {
+            int had = nrem > 0;
             rescan_now = 0;
             scan();
-            next_rescan = now_ms() + (rfd < 0 ? 1000 : 10000);
-            if (!had && rfd >= 0) alog("remote found %.1f s after boot", uptime_s());
+            next_rescan = now_ms() + (nrem ? 10000 : 1000);
+            if (!had && nrem) alog("remote found %.1f s after boot", uptime_s());
         }
         try_grab();
 
         int timeout = 1000;
         t = now_ms();
 #define SOONER(at) do { long long left_ = (at) - t; if (left_ < timeout) timeout = left_ < 0 ? 0 : (int)left_; } while (0)
-        if (rfd >= 0 && !grabbed && !grab_busy) SOONER(t + 100);   /* a button is down: grab once it is let go */
+        for (int i = 0; i < nrem; i++)              /* a button is down: grab once it is let go */
+            if (!rem[i].grabbed && !rem[i].busy && rem[i].copy >= 0) SOONER(t + 100);
         if (hstate == H_WAIT) SOONER(hdown_at + HOLD_MS);
         if (answer_by) SOONER(answer_by);
         if (back_down_at) SOONER(back_down_at + PANIC_MS);
 
-        struct pollfd p[3 + MAXCLIENT]; memset(p, 0, sizeof p);
-        p[0].fd = rfd; p[1].fd = ino; p[2].fd = lfd;
-        for (int i = 0; i < MAXCLIENT; i++) p[3 + i].fd = cfd[i];
-        for (int i = 0; i < 3 + MAXCLIENT; i++) p[i].events = POLLIN;
-        int r = poll(p, 3 + MAXCLIENT, timeout);
+        /* p[0..1]: inotify, the app's port; then the app's connections; then the remotes */
+        enum { NP = 2 + MAXCLIENT + MAXREM };
+        struct pollfd p[NP]; memset(p, 0, sizeof p);
+        p[0].fd = ino; p[1].fd = lfd;
+        for (int i = 0; i < MAXCLIENT; i++) p[2 + i].fd = cfd[i];
+        int held = nrem;
+        for (int i = 0; i < MAXREM; i++) p[2 + MAXCLIENT + i].fd = i < held ? rem[i].fd : -1;
+        for (int i = 0; i < NP; i++) p[i].events = POLLIN;
+        int r = poll(p, NP, timeout);
         if (r < 0 && errno != EINTR) break;
 
-        if (r > 0 && (p[1].revents & POLLIN)) {
+        if (r > 0 && (p[0].revents & POLLIN)) {
             char drain[1024]; while (read(ino, drain, sizeof drain) > 0) {}
             usleep(20000);                          /* a new node isn't readable the instant it appears */
             rescan_now = 1;
         }
-        if (r > 0 && (p[2].revents & POLLIN)) accept_app();
+        if (r > 0 && (p[1].revents & POLLIN)) accept_app();
         for (int i = 0; r > 0 && i < MAXCLIENT; i++) {
-            if (cfd[i] < 0 || !p[3 + i].revents) continue;
+            if (cfd[i] < 0 || !p[2 + i].revents) continue;
             char buf[64];
             ssize_t n = read(cfd[i], buf, sizeof buf);
             if (n <= 0) { close(cfd[i]); cfd[i] = -1; continue; }
@@ -448,12 +526,15 @@ int main(void) {
                 else if (!strcmp(line, "STOP")) { alog("switched off by the app"); quit = 1; }
             }
         }
-        if (r > 0 && rfd >= 0 && p[0].revents) {
-            if (p[0].revents & (POLLERR | POLLHUP | POLLNVAL)) { lose_remote("remote gone"); continue; }
+        /* backwards, as losing a remote moves the last one into its place */
+        for (int k = held - 1; r > 0 && k >= 0; k--) {
+            short re = p[2 + MAXCLIENT + k].revents;
+            if (!re || k >= nrem || rem[k].fd != p[2 + MAXCLIENT + k].fd) continue;
+            if (re & (POLLERR | POLLHUP | POLLNVAL)) { lose_remote(k, "remote gone"); continue; }
             struct input_event evs[64];
-            ssize_t n = read(rfd, evs, sizeof evs);
-            if (n < 0 && errno != EAGAIN) { lose_remote("remote gone (read error)"); continue; }
-            for (int i = 0; i < n / (ssize_t)sizeof evs[0]; i++) handle(&evs[i]);
+            ssize_t n = read(rem[k].fd, evs, sizeof evs);
+            if (n < 0 && errno != EAGAIN) { lose_remote(k, "remote gone (read error)"); continue; }
+            for (int i = 0; i < n / (ssize_t)sizeof evs[0]; i++) handle(&rem[k], &evs[i]);
         }
         home_tick();
         if (back_down_at && now_ms() - back_down_at >= PANIC_MS) {
