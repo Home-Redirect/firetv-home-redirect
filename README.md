@@ -6,7 +6,7 @@ Make the Home button on a Fire TV open **your** launcher (Monet, Projectivy, FLa
 
 **[Download the latest APK](https://github.com/Home-Redirect/firetv-home-redirect/releases/latest/download/home-redirect.apk)** · [What's new](https://github.com/Home-Redirect/firetv-home-redirect/releases/latest) · On your Fire TV: Downloader code **7857609**
 
-Fire OS ignores the "default home app" setting, so a third-party launcher normally only shows when you open it yourself. Home Redirect watches for Amazon's home screen coming up and sends you straight to your launcher instead, behind a black screen (with the app logo) so you don't see the Amazon home flash past.
+Fire OS ignores the "default home app" setting, so a third-party launcher normally only shows when you open it yourself. Home Redirect watches for Amazon's home screen coming up and sends you straight to your launcher instead, behind a black screen (with the app logo) so you don't see the Amazon home flash past. With [Instant Home](#instant-home) there's no black screen at all.
 
 ## Quick setup
 
@@ -144,11 +144,13 @@ If a VPN app is set as **always-on**, Fire TV won't let Home Redirect start the 
 ## Privacy
 
 - **READ_LOGS:** used only to spot the single line Fire OS writes when the home screen is opened. Nothing is stored or sent anywhere.
-- **Accessibility:** used to see which app is on screen and to draw the black cover. While the black screen is showing (a second or so), it also receives remote presses so it can ignore them; at all other times your presses go straight to your apps. It doesn't read what's on screen, except to highlight Home Redirect in Settings after you select **Fix** for Install updates. Nothing is recorded.
+- **Accessibility:** used to see which app is on screen and to draw the black cover. While the black screen is showing (a second or so), it also receives remote presses so it can ignore them. While the update card is showing, it uses ⏯ and Back to install or dismiss it and passes every other press on. At all other times your presses go straight to your apps. It doesn't read what's on screen, except to highlight Home Redirect in Settings after you select **Fix** for Install updates. Nothing is recorded.
 - **Internet:** used only to check GitHub for a new release (at most every few hours, and only after you press Home or open the settings) and to download it when you choose to update. Nothing about you or your Fire TV is sent. Switch **Check for updates** off to stop it.
 - **Install apps:** used only to install Home Redirect's own updates, and only after you confirm on the Fire TV's install screen.
-- **VPN (Set up on this TV and instant Home only):** a private connection from Home Redirect to the TV itself, open for a few seconds while setup runs or while the instant Home helper starts (after the TV restarts), so the TV's ADB lets it in. It only reaches the TV: none of your internet traffic goes through it, and it closes straight afterwards. It isn't used at any other time.
-- **Instant Home helper (while Redirect Home button is on):** reads the remote's button presses so it can catch Home, and passes every other press straight on. It doesn't record or send anything; the only thing it tells Home Redirect is "Home was pressed", over a connection inside the TV.
+- **VPN (Set up on this TV and instant Home only):** a private connection from Home Redirect to the TV itself, open for a few seconds while setup runs or while the instant Home helper starts (after the TV restarts, when you switch **Redirect Home button** on, after an update, or if the helper stopped), so the TV's ADB lets it in. It only reaches the TV: none of your internet traffic goes through it, and it closes straight afterwards. It isn't used at any other time.
+- **Your own VPN app:** Home Redirect checks whether a VPN is connected and whether one is set as always-on. If one was connected when its brief connection opens, it asks the TV which app is allowed to run a VPN, so it can switch that app back on afterwards. With **Keep VPN on**, it also checks every couple of minutes and switches your VPN app on if it's off. It doesn't see or change anything inside your VPN app.
+- **Instant Home helper (while Redirect Home button is on):** reads the remote's button presses so it can catch Home, and passes every other press straight on. It doesn't record or send anything. Over a connection inside the TV, it only tells Home Redirect when Home is pressed, when Back has been held to let go of the remote, and whether it found the remote.
+- **Starting with the TV:** Home Redirect starts by itself when the TV starts or after an update, to switch the redirect back on and restart the instant Home helper.
 - **WRITE_SECURE_SETTINGS (Auto-repair):** used only to switch accessibility services on or off: Home Redirect's own, and your launcher's if you use the *features* switch. Other services you have on are left as they are.
 
 ## Troubleshooting
