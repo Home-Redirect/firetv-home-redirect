@@ -88,6 +88,9 @@ static int nrem;                             /* rem[0..nrem-1] are in use */
 struct copy {
     int fd, used, uhid;                      /* uhid: made through /dev/uhid; presses go as HID reports */
     unsigned short kb[6], cc[4];             /* uhid: keyboard and consumer usages held down */
+    char uniq[32];                           /* uhid: tells its input device from the other copies' */
+    int mapped;                              /* uhid: extra[0..mapped-1] set on its input device */
+    long long map_until;                     /* uhid: keep trying to set them until then (0 = stop) */
     char name[128]; struct input_id id;
 };
 static struct copy copies[MAXCOPY];
@@ -220,12 +223,46 @@ static const struct { unsigned short usage, code; } hid_cc[] = {
 };
 #define N_HID_CC ((int)(sizeof hid_cc / sizeof hid_cc[0]))
 
+/* Keys with no usage of their own (Amazon's app, Settings, Recent apps, Star... buttons: GitHub issue #1).
+ * Each gets a spare consumer usage from EXTRA_BASE up, and the copy's input device is told which key code
+ * that usage stands for (EVIOCSKEYCODE_V2, which hid-input allows for any usage). */
+#define EXTRA_BASE 0x300
+#define MAXEXTRA 0x100
+static struct { unsigned short code, usage; } extra[MAXEXTRA];
+static int nextra;
+
 /* The usage that comes back as this key code: page 7 (keyboard) or 0x0c (consumer); 0 = none. */
-static int usage_for(int code, int *page) {
+static int std_usage(int code, int *page) {
     for (int i = 0; i < N_HID_CC; i++) if (hid_cc[i].code == code) { *page = 0x0c; return hid_cc[i].usage; }
     for (int u = 4; u < 0x68; u++) if (hid_kb[u] == code) { *page = 7; return u; }
     for (int u = 0; u < 8; u++) if (hid_mod[u] == code) { *page = 7; return 0xe0 + u; }
     return 0;
+}
+static int extra_index(int code) {
+    for (int i = 0; i < nextra; i++) if (extra[i].code == code) return i;
+    return -1;
+}
+static int usage_for(int code, int *page) {
+    int u = std_usage(code, page);
+    if (u) return u;
+    int i = extra_index(code);
+    if (i >= 0) { *page = 0x0c; return extra[i].usage; }
+    return 0;
+}
+
+/* Gives every key this device has, and no usage covers, a spare usage. */
+static void add_extras(int src) {
+    static unsigned char b[NBITS / 8 + 1];
+    memset(b, 0, sizeof b);
+    if (ioctl(src, EVIOCGBIT(EV_KEY, sizeof b), b) < 0) return;
+    int page, added = 0;
+    for (int k = 1; k < NBITS; k++) {
+        if (!(b[k / 8] & (1 << (k % 8))) || std_usage(k, &page) || extra_index(k) >= 0) continue;
+        if (nextra >= MAXEXTRA) { alog("too many keys: %d and up not passed on", k); break; }
+        extra[nextra].code = (unsigned short)k; extra[nextra].usage = (unsigned short)(EXTRA_BASE + nextra);
+        nextra++; added++;
+    }
+    if (added) alog("%d keys with no HID usage of their own get spare ones", added);
 }
 
 /* Report 1: up to 6 keyboard usages. Report 2: up to 4 consumer usages (16 bits each).
@@ -244,7 +281,7 @@ static const unsigned char hid_desc[] = {
     0xc0,
 };
 
-static int make_uhid(const char *name, const struct input_id *id) {
+static int make_uhid(const char *name, const struct input_id *id, const char *uniq) {
     int fd = open("/dev/uhid", O_RDWR | O_CLOEXEC | O_NONBLOCK);
     if (fd < 0) { alog("uhid: %s", strerror(errno)); return -1; }
     static struct uhid_event ev;
@@ -252,6 +289,7 @@ static int make_uhid(const char *name, const struct input_id *id) {
     ev.type = UHID_CREATE2;
     snprintf((char *)ev.u.create2.name, sizeof ev.u.create2.name, "%s", name);
     snprintf((char *)ev.u.create2.phys, sizeof ev.u.create2.phys, "%s", VIRT_PHYS);
+    snprintf((char *)ev.u.create2.uniq, sizeof ev.u.create2.uniq, "%s", uniq);
     ev.u.create2.rd_size = sizeof hid_desc;
     memcpy(ev.u.create2.rd_data, hid_desc, sizeof hid_desc);
     ev.u.create2.bus = id->bustype; ev.u.create2.vendor = id->vendor;
@@ -282,9 +320,49 @@ static void uhid_send(struct copy *c, int page) {
     }
 }
 
+/* The input device the kernel made for a uhid device (found by its uniq), opened for reading; -1 = not yet. */
+static int uhid_node(const char *uniq) {
+    DIR *d = opendir("/dev/input");
+    if (!d) return -1;
+    struct dirent *e; int found = -1;
+    while (found < 0 && (e = readdir(d))) {
+        if (strncmp(e->d_name, "event", 5)) continue;
+        char path[64]; snprintf(path, sizeof path, "/dev/input/%s", e->d_name);
+        int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+        if (fd < 0) continue;
+        char u[64]; memset(u, 0, sizeof u);
+        ioctl(fd, EVIOCGUNIQ(sizeof u - 1), u);
+        if (!strcmp(u, uniq)) found = fd; else close(fd);
+    }
+    closedir(d);
+    return found;
+}
+
+/* Tells a uhid copy's input device the key codes of the spare usages. 1 = all set. */
+static int uhid_map(struct copy *c) {
+    if (c->mapped >= nextra) { c->map_until = 0; return 1; }
+    int fd = uhid_node(c->uniq);
+    if (fd < 0) return 0;
+    int from = c->mapped, failed = 0;
+    for (; c->mapped < nextra; c->mapped++) {
+        struct input_keymap_entry ke; memset(&ke, 0, sizeof ke);
+        unsigned int sc = (0x0cu << 16) | extra[c->mapped].usage;   /* hid-input's scancode: page << 16 | usage */
+        ke.len = sizeof sc; memcpy(ke.scancode, &sc, sizeof sc);
+        ke.keycode = extra[c->mapped].code;
+        if (ioctl(fd, EVIOCSKEYCODE_V2, &ke) < 0 && !failed++)
+            alog("key %d not set up: %s", extra[c->mapped].code, strerror(errno));
+    }
+    close(fd);
+    alog("%d spare usages set up (%d failed)", c->mapped - from, failed);
+    c->map_until = 0;
+    return 1;
+}
+
 /* A key going down (1) or up (0) on a uhid copy; repeats (2) are the kernel's job. */
 static void uhid_key(struct copy *c, int code, int value) {
     if (value == 2) return;
+    int xi = extra_index(code);
+    if (xi >= c->mapped) uhid_map(c);              /* its input device may not have been ready before */
     int page = 0, u = usage_for(code, &page);
     if (!u) {
         static unsigned char told[NBITS / 8 + 1];
@@ -356,14 +434,17 @@ static void wake_tv(int cp) {
 }
 
 /* The copy of the remote: same name, bus, vendor and product, so Fire OS applies the same key layout. */
-static int make_copy(int src, const char *name, int *uhid) {
-    *uhid = 0;
+static int make_copy(int src, const char *name, int *uhid, char *uniq, size_t uniq_size) {
+    *uhid = 0; uniq[0] = 0;
     int forced = access(FORCE_UHID_PATH, F_OK) == 0;
     int fd = forced ? -1 : open("/dev/uinput", O_WRONLY | O_CLOEXEC | O_NONBLOCK);
     if (fd < 0) {
         if (forced) alog("uinput not used (use-uhid)"); else alog("uinput: %s", strerror(errno));
         struct input_id id; memset(&id, 0, sizeof id); ioctl(src, EVIOCGID, &id);
-        fd = make_uhid(name[0] ? name : REMOTE_NAME, &id);
+        static int made;
+        snprintf(uniq, uniq_size, "homeredirect-%d-%d", (int)getpid(), ++made);
+        add_extras(src);
+        fd = make_uhid(name[0] ? name : REMOTE_NAME, &id, uniq);
         if (fd < 0) return -1;
         *uhid = 1;
         alog("virtual remote made (uhid)");
@@ -426,11 +507,15 @@ static int copy_for(int src, const char *name, const struct input_id *id) {
         struct copy *c = &copies[i];
         if (c->used) continue;
         if (!strcmp(c->name, name) && c->id.bustype == id->bustype
-                && c->id.vendor == id->vendor && c->id.product == id->product) { c->used = 1; return i; }
+                && c->id.vendor == id->vendor && c->id.product == id->product) {
+            c->used = 1;
+            if (c->uhid) { add_extras(src); if (c->mapped < nextra) c->map_until = now_ms() + 5000; }
+            return i;
+        }
         if (spare < 0) spare = i;
     }
-    int uhid;
-    int fd = make_copy(src, name, &uhid);
+    int uhid; char uniq[32];
+    int fd = make_copy(src, name, &uhid, uniq, sizeof uniq);
     if (fd < 0) return -1;
     int i;
     if (ncopy < MAXCOPY) i = ncopy++;
@@ -438,6 +523,8 @@ static int copy_for(int src, const char *name, const struct input_id *id) {
     memset(&copies[i], 0, sizeof copies[i]);
     copies[i].fd = fd; copies[i].used = 1; copies[i].uhid = uhid; copies[i].id = *id;
     snprintf(copies[i].name, sizeof copies[i].name, "%s", name);
+    snprintf(copies[i].uniq, sizeof copies[i].uniq, "%s", uniq);
+    if (uhid && nextra) copies[i].map_until = now_ms() + 5000;   /* once its input device turns up */
     return i;
 }
 
@@ -631,13 +718,26 @@ static int selftest(void) {
     struct input_id id; memset(&id, 0, sizeof id);
     id.bustype = BUS_VIRTUAL; id.vendor = 0x1209; id.product = 0x4853; id.version = 1;
     struct copy c; memset(&c, 0, sizeof c);
-    c.uhid = 1; c.fd = make_uhid(name, &id);
+    snprintf(c.uniq, sizeof c.uniq, "homeredirect-selftest");
+    /* spare usages for keys seen on a Fire TV Cube's remotes (GitHub issue #1) and a few more */
+    static const unsigned short spare[] = {
+        249, 0x248, 0x27e, 0x27f, 0x280, 0x281, 0x282, 0x283, 0x284, 0x285, 0x286, 0x287,
+        0x2a0, 0x2a1, 0x2ad, 0x2b2, 0x2e8, 0x2e9, 0x2ea, 0x2eb, 0x2ec, KEY_CALC, KEY_CONFIG, KEY_INFO,
+    };
+    for (size_t i = 0; i < sizeof spare / sizeof spare[0]; i++) {
+        int page;
+        if (std_usage(spare[i], &page) || extra_index(spare[i]) >= 0) continue;
+        extra[nextra].code = spare[i]; extra[nextra].usage = (unsigned short)(EXTRA_BASE + nextra); nextra++;
+    }
+    c.uhid = 1; c.fd = make_uhid(name, &id, c.uniq);
     if (c.fd < 0) { printf("selftest: no uhid device (%s)\n", strerror(errno)); return 1; }
     int ev = -1;
     for (int i = 0; i < 60 && ev < 0; i++) { uhid_drain(c.fd); usleep(50000); ev = find_node(name); }
     if (ev < 0) { printf("selftest: the device never appeared\n"); return 1; }
     if (ioctl(ev, EVIOCGRAB, 1) != 0) { printf("selftest: couldn't hold it (%s)\n", strerror(errno)); return 1; }
-    int codes[200], n = 0;
+    if (!uhid_map(&c)) printf("selftest: spare usages not set up\n");
+    int codes[240], n = 0;
+    for (int i = 0; i < nextra; i++) codes[n++] = extra[i].code;
     for (int i = 0; i < N_HID_CC; i++) codes[n++] = hid_cc[i].code;
     for (int u = 4; u < 0x68; u++) {
         int dup = 0;
@@ -723,6 +823,7 @@ int main(int argc, char **argv) {
             if (!rem[i].grabbed && !rem[i].busy && rem[i].copy >= 0) SOONER(t + 100);
         if (hstate == H_WAIT) SOONER(hdown_at + HOLD_MS);
         if (answer_by) SOONER(answer_by);
+        for (int i = 0; i < ncopy; i++) if (copies[i].map_until) SOONER(t + 100);
         if (back_down_at) SOONER(back_down_at + PANIC_MS);
 
         /* p[0..1]: inotify, the app's port; then the app's connections; then the remotes */
@@ -768,7 +869,15 @@ int main(int argc, char **argv) {
             for (int i = 0; i < n / (ssize_t)sizeof evs[0]; i++) handle(&rem[k], &evs[i]);
         }
         home_tick();
-        for (int i = 0; i < ncopy; i++) if (copies[i].uhid && copies[i].fd >= 0) uhid_drain(copies[i].fd);
+        for (int i = 0; i < ncopy; i++) {
+            struct copy *c = &copies[i];
+            if (!c->uhid || c->fd < 0) continue;
+            uhid_drain(c->fd);
+            if (c->map_until && !uhid_map(c) && now_ms() >= c->map_until) {
+                c->map_until = 0;
+                alog("spare usages not set up: its input device didn't turn up");
+            }
+        }
         if (back_down_at && now_ms() - back_down_at >= PANIC_MS) {
             alog("Back held for 10 s: letting go of the remote and stopping");
             int f = open(RELEASED_PATH, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
