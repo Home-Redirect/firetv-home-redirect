@@ -169,7 +169,7 @@ If a VPN app is set as **always-on**, Fire TV won't let Home Redirect start the 
 
 ## Compatibility
 
-It should work on other Fire OS 7/8 devices. Amazon may change Fire OS in ways that break this approach.
+It should work on any Fire OS 7 or 8 device. Amazon may change Fire OS in ways that break this approach.
 
 ### Tested on
 
