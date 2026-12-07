@@ -186,6 +186,7 @@ It should work on any Fire OS 7 or 8 device. Amazon may change Fire OS in ways t
 | Fire TV Stick 4K Max (2nd gen) | 8 | Works | Developer's own device |
 | Fire TV Stick 4K Max (1st gen) | 7 | Works | User report |
 | Fire TV Stick Lite | 7 | Works | User report |
+| Fire TV Cube (3rd gen) | 7 | Works (2.0.2 and later) | User report ([#1](../../issues/1)) |
 
 Tried it on another device? Let us know how it went, by [opening a GitHub issue](../../issues) or posting on Reddit.
 
