@@ -6,7 +6,7 @@ Make the Home button on a Fire TV open **your** launcher (Monet, Projectivy, FLa
 
 **[Download the latest APK](https://github.com/Home-Redirect/firetv-home-redirect/releases/latest/download/home-redirect.apk)** · [What's new](https://github.com/Home-Redirect/firetv-home-redirect/releases/latest) · On your Fire TV: Downloader code **7857609**
 
-Fire OS ignores the "default home app" setting, so a third-party launcher normally only shows when you open it yourself. Home Redirect watches for Amazon's home screen coming up and sends you straight to your launcher instead, behind a black screen (with the app logo) so you don't see the Amazon home flash past. With [Instant Home](#instant-home) there's no black screen at all.
+Fire OS ignores the "default home app" setting, so a third-party launcher normally only shows when you open it yourself. Home Redirect catches the Home button before Fire TV sees it and opens your launcher straight away ([Instant Home](#instant-home)). If you can't use Instant Home, or for anything it doesn't catch, Home Redirect covers Amazon's home with a short black screen and sends you to your launcher.
 
 ## Quick setup
 
@@ -36,19 +36,27 @@ adb shell "content read --uri content://app.homeredirect.tv/setup | sh"
 ```
 Home Redirect then opens on your TV and switches itself on.
 
+## Undoing or uninstalling
+
+- **Quick undo:** hold **Back** on the remote for 10 seconds. Home Redirect lets go of the remote and switches the redirect off, so Home goes back to Amazon's home until you switch **Redirect Home button** on again in Home Redirect. This works even if you can't get into the app, as long as [Instant Home](#instant-home) is running.
+- **Remove it completely:** switch **Redirect Home button** off in Home Redirect, uninstall it (**Settings > Applications > Manage Installed Applications**), then restart the Fire TV.
+
+If you uninstall it with the redirect still on, the Instant Home helper passes Home on to Fire OS until the TV restarts, and the restart removes it. If you used **Turn off always-on** for your VPN, set it back with `adb shell settings put secure always_on_vpn_app <its package name>`, then restart.
+
 ## Features
 
 - Works with any launcher. Install the launchers you want (you can have several), then choose in Home Redirect which one the Home button opens. You can switch between them at any time. Home Redirect doesn't download or include any launchers.
-- Only the Home button is redirected. Fire TV Settings (from your launcher or the remote's Settings button) and the quick menu (hold Home) work as normal.
-- Fast: it reacts the instant Home is pressed, before Amazon's home screen is drawn.
-- Handles slow-closing apps (video players, YouTube clients) without flashing the app you just left.
-- Ignores remote presses during the black screen, so pressing OK can't open something on the hidden Amazon home.
-- Covers Back-to-home and waking from sleep, not just the Home button.
+- Only the Home button is redirected. Fire TV Settings (from your launcher or the remote's Settings button) works as normal.
+- **Instant Home**: catches Home before Fire TV sees it, so your launcher opens straight away with no black screen. See [Instant Home](#instant-home).
+- Holding Home still opens Fire TV's quick menu.
+- A backup for when you can't use Instant Home, and for anything it doesn't catch, such as pressing Back out of an app onto Amazon's home, waking from sleep, starting up after a restart or power cut, or pressing Home in the first few seconds before the helper has started: a short black screen covers Amazon's home while your launcher opens.
+  - It reacts before Amazon's home screen is drawn.
+  - The app you just left doesn't flash back up, even slow-closing ones (video players, YouTube clients).
+  - While the black screen covers Amazon's home (a second or so), remote presses are ignored, so pressing OK can't open something on it.
 - Repairs itself: opening the app switches the redirect back on if Android turned it off.
 - Unlocks your launcher's extra features: launchers like Monet use their own accessibility service for things like an app switcher or a dock, which Fire TV hides. Home Redirect can switch it on for you and keep it on.
 - Updates itself: when a new version is out, a small card appears in the corner after you press Home, never during a video. Press ⏯ to download and install it, or ↩ to dismiss it for a day. You can also check and update from the settings screen (**Check now**), or switch update checks off.
 - Sets itself up on the TV: no computer needed (a computer or phone still works too).
-- **Instant Home**: catches Home before Fire TV sees it, so your launcher opens straight away with no black screen. Holding Home still opens the quick menu. See [Instant Home](#instant-home).
 - Small (about 225 KB), no tracking, no extra libraries.
 
 ## Setup in more detail
@@ -110,7 +118,7 @@ Once everything is set up, it shows **Setup complete ✓**. If anything is missi
 
 ## What you'll see
 
-Pressing Home opens your launcher straight away, with no black screen, once **instant Home** is running (below). Without it, Home shows a short black screen, then your launcher. That black moment is Fire OS switching screens; it happens before any app is told Home was pressed, so a normal app can't remove it. After heavy apps it can take a second or two, which is when the app logo appears.
+Pressing Home opens your launcher straight away, with no black screen, once **instant Home** is running (below). Without it, Home shows a short black screen, then your launcher. That black moment is Fire OS switching screens; it happens before any app is told Home was pressed, so a normal app can't remove it. After heavy apps it can take a second or two.
 
 ## Instant Home
 
