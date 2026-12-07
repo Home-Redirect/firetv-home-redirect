@@ -46,13 +46,14 @@ If you uninstall it with the redirect still on, the Instant Home helper passes H
 ## Features
 
 - Works with any launcher. Install the launchers you want (you can have several), then choose in Home Redirect which one the Home button opens. You can switch between them at any time. Home Redirect doesn't download or include any launchers.
-- Only the Home button is redirected. Fire TV Settings (from your launcher or the remote's Settings button) and the quick menu (hold Home) work as normal.
-- **Instant Home**: catches Home before Fire TV sees it, so your launcher opens straight away with no black screen. Holding Home still opens the quick menu. See [Instant Home](#instant-home).
-- A backup for anything Instant Home doesn't catch, such as Back-to-home or Home before the helper has started: a short black screen hides Amazon's home while your launcher opens.
+- Only the Home button is redirected. Fire TV Settings (from your launcher or the remote's Settings button) works as normal.
+- **Instant Home**: catches Home before Fire TV sees it, so your launcher opens straight away with no black screen. See [Instant Home](#instant-home).
+- Holding Home still opens Fire TV's quick menu.
+- A backup for anything Instant Home doesn't catch, such as pressing Back out of an app onto Amazon's home, or pressing Home in the first few seconds after a restart, before the helper has started: a short black screen covers Amazon's home while your launcher opens.
   - It reacts before Amazon's home screen is drawn.
-  - Slow-closing apps (video players, YouTube clients) don't flash past.
-  - Remote presses are ignored only for that second or so, so pressing OK can't open something on the hidden Amazon home.
-- Covers Back-to-home, waking from sleep and starting up (after a restart or power cut), not just the Home button.
+  - The app you just left doesn't flash back up, even slow-closing ones (video players, YouTube clients).
+  - While the black screen covers Amazon's home (a second or so), remote presses are ignored, so pressing OK can't open something on it.
+- Covers pressing Back onto Amazon's home, waking from sleep and starting up (after a restart or power cut), not just the Home button.
 - Repairs itself: opening the app switches the redirect back on if Android turned it off.
 - Unlocks your launcher's extra features: launchers like Monet use their own accessibility service for things like an app switcher or a dock, which Fire TV hides. Home Redirect can switch it on for you and keep it on.
 - Updates itself: when a new version is out, a small card appears in the corner after you press Home, never during a video. Press ⏯ to download and install it, or ↩ to dismiss it for a day. You can also check and update from the settings screen (**Check now**), or switch update checks off.
