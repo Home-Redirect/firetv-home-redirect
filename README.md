@@ -43,7 +43,7 @@ Home Redirect then opens on your TV and switches itself on.
 - Fast: it reacts the instant Home is pressed, before Amazon's home screen is drawn.
 - Handles slow-closing apps (video players, YouTube clients) without flashing the app you just left.
 - Ignores remote presses during the black screen, so pressing OK can't open something on the hidden Amazon home.
-- Covers Back-to-home and waking from sleep, not just the Home button.
+- Covers Back-to-home, waking from sleep and starting up (after a restart or power cut), not just the Home button.
 - Repairs itself: opening the app switches the redirect back on if Android turned it off.
 - Unlocks your launcher's extra features: launchers like Monet use their own accessibility service for things like an app switcher or a dock, which Fire TV hides. Home Redirect can switch it on for you and keep it on.
 - Updates itself: when a new version is out, a small card appears in the corner after you press Home, never during a video. Press ⏯ to download and install it, or ↩ to dismiss it for a day. You can also check and update from the settings screen (**Check now**), or switch update checks off.
