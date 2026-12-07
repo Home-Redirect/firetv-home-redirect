@@ -20,7 +20,7 @@ A few minutes, once, with just the remote. No computer needed.
    - **Allow USB debugging?:** tick **Always allow**, then select **OK** (not Back).
 4. **Done.** Home Redirect restarts and switches itself on. If you have more than one launcher, pick one. Then press Home.
 
-Leave ADB debugging on if you want [Instant Home](#instant-home): Home Redirect needs it to start the helper each time the TV restarts. If you switch it off, the redirect keeps working, but Home works the usual way (with a short black screen).
+Leave ADB debugging on if you want [Instant Home](#instant-home): Home Redirect needs it whenever it starts the helper, such as after each TV restart or update. If you switch it off, the redirect keeps working, but Home works the usual way (with a short black screen).
 
 If you use a VPN app on your Fire TV, it disconnects for those few seconds, then Home Redirect switches it back on (VPN apps that allow it reconnect by themselves; for others it opens the app so you can select Connect). If your VPN is set to **always-on**, setting up on the TV can't work (Home Redirect tells you), so use a computer or phone instead.
 
