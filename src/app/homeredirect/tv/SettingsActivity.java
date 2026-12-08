@@ -58,7 +58,9 @@ public class SettingsActivity extends Activity {
     // Which page is showing: the main list (null) or one of the pages a row opens.
     private static final String PAGE_BUTTONS = "buttons", PAGE_UPDATES = "updates";
     private String page;
-    private boolean checkingNow;                   // a Check now is in progress
+    private View appSide, buttonsSideView;          // left of the list: the app, or the remote's buttons
+    private ButtonsDiagram diagram;
+    private boolean checkingNow;                  // a Check now is in progress
     private TvSetup tvSetup;                        // "Set up on this TV"
 
     @Override
@@ -69,10 +71,31 @@ public class SettingsActivity extends Activity {
                 new int[]{BG_TOP, BG_BOTTOM}));
         screen.setPadding(dp(64), dp(30), dp(64), dp(24));   // TV-safe margins
 
-        // Left: icon and name, centred.
+        // Left: icon and name, centred (on the Preset app buttons page: the remote's buttons instead).
+        LinearLayout left = new LinearLayout(this);
+        left.setOrientation(LinearLayout.VERTICAL);
+        left.setGravity(Gravity.CENTER);
         LinearLayout side = new LinearLayout(this);
         side.setOrientation(LinearLayout.VERTICAL);
         side.setGravity(Gravity.CENTER);
+        appSide = side;
+        left.addView(side, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout buttonsSide = new LinearLayout(this);
+        buttonsSide.setOrientation(LinearLayout.VERTICAL);
+        buttonsSide.setGravity(Gravity.CENTER);
+        buttonsSide.setVisibility(View.GONE);
+        diagram = new ButtonsDiagram(this);
+        buttonsSide.addView(diagram, new LinearLayout.LayoutParams(dp(220), dp(230)));
+        TextView caption = text(buttonsSide, "The four app buttons at the bottom of your remote, "
+                + "whatever is printed on them.", 14, DIM, REGULAR);
+        caption.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(dp(240), ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.topMargin = dp(18);
+        caption.setLayoutParams(clp);
+        buttonsSideView = buttonsSide;
+        left.addView(buttonsSide, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
         ImageView icon = new ImageView(this);
         icon.setImageResource(R.drawable.icon);
         icon.setClipToOutline(true);
@@ -91,7 +114,7 @@ public class SettingsActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         vlp.topMargin = dp(8);
         version.setLayoutParams(vlp);
-        screen.addView(side, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.9f));
+        screen.addView(left, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.9f));
 
         // Right: the list.
         list = new LinearLayout(this);
@@ -173,6 +196,9 @@ public class SettingsActivity extends Activity {
 
         // A page whose rows no longer apply (Remap app buttons with the redirect off) closes itself.
         if (PAGE_BUTTONS.equals(page) && !(on && launcher != null)) page = null;
+        boolean buttonsPage = PAGE_BUTTONS.equals(page);
+        appSide.setVisibility(buttonsPage ? View.GONE : View.VISIBLE);
+        buttonsSideView.setVisibility(buttonsPage ? View.VISIBLE : View.GONE);
         if (page != null) {
             buildPage(target, launcher);
             doneRow();
@@ -256,14 +282,14 @@ public class SettingsActivity extends Activity {
             disabledRow("instant", "Instant Home", "Off");
         }
 
-        // The remote's app buttons (caught by instant Home) have a page of their own; greyed out
-        // while the redirect is off.
+        // The remote's preset app buttons (caught by instant Home) have a page of their own; greyed
+        // out while the redirect is off.
         if (launcher != null) {
             int changed = 0;
-            for (int code : Buttons.ALL) if (!buttonValue(code, launcher).equals(Buttons.normal(code))) changed++;
-            String value = changed == 0 ? "Normal" : changed + " changed";
-            if (on) row("page:" + PAGE_BUTTONS, "Remap app buttons", value, false, openPage(PAGE_BUTTONS));
-            else disabledRow("page:" + PAGE_BUTTONS, "Remap app buttons", value);
+            for (int code : Buttons.ALL) if (buttonChoice(code) != null) changed++;
+            String value = changed == 0 ? Buttons.NORMAL : changed + " changed";
+            if (on) row("page:" + PAGE_BUTTONS, "Preset app buttons", value, false, openPage(PAGE_BUTTONS));
+            else disabledRow("page:" + PAGE_BUTTONS, "Preset app buttons", value);
         }
 
         // A waiting update stays here, where it can't be missed; the update settings have a page.
@@ -357,7 +383,7 @@ public class SettingsActivity extends Activity {
 
     private void buildPage(final String target, String launcher) {
         if (PAGE_BUTTONS.equals(page)) {
-            header("Remap app buttons");
+            header("Preset app buttons");
             for (final int code : Buttons.ALL) {
                 final String choice = buttonChoice(code);
                 row("button:" + code, Buttons.name(code), buttonValue(code, launcher), false, new Runnable() { public void run() {
@@ -386,13 +412,10 @@ public class SettingsActivity extends Activity {
         }
     }
 
-    /**
-     * What a remote button's row shows. A button set to the app it normally opens (Netflix to
-     * Netflix) shows its normal name, so it doesn't count as changed.
-     */
+    /** What a preset app button's row shows: Normal, the launcher's name or the app's. */
     private String buttonValue(int code, String launcher) {
         String choice = buttonChoice(code);
-        return choice == null ? Buttons.normal(code)
+        return choice == null ? Buttons.NORMAL
                 : Buttons.LAUNCHER.equals(choice) ? launcher : Launchers.label(this, choice).toString();
     }
 
@@ -454,29 +477,31 @@ public class SettingsActivity extends Activity {
         int checked = 0;
         for (int i = 0; i < names.length; i++) {
             String p = apps.get(i);
-            names[i] = p == null ? Buttons.normal(code) + (code == Buttons.APPS ? "" : " (normal)")
+            names[i] = p == null ? "Normal (what's on the button)"
                     : Buttons.LAUNCHER.equals(p) ? Launchers.label(this, launcherPkg) + " (your launcher)"
                     : Launchers.label(this, p).toString();
             if (p == null ? current == null : p.equals(current)) checked = i;
         }
         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle(Buttons.name(code) + " button opens")
+                .setTitle(Buttons.name(code) + " opens")
                 .setSingleChoiceItems(names, checked, new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int which) {
                         String p = apps.get(which);
                         Buttons.choose(SettingsActivity.this, code, p);
                         d.dismiss();
                         build();
-                        // Amazon's apps list opens inside Amazon's home, which a launcher with its own
-                        // service (Monet's) may bounce straight back, but only while that service is on.
+                        // Button 3 is APPS on some remotes: Amazon's apps list opens inside Amazon's
+                        // home, which a launcher with its own service (Monet's) may bounce straight
+                        // back, but only while that service is on.
                         ComponentName own = code == Buttons.APPS && p == null
                                 ? Launchers.accessibilityService(SettingsActivity.this, launcherPkg) : null;
                         if (own != null && Repair.isOn(SettingsActivity.this, own)) {
                             String name = Launchers.label(SettingsActivity.this, launcherPkg).toString();
-                            TvSetup.dialog(SettingsActivity.this, "APPS button",
-                                    "Amazon's apps list opens inside Amazon's home screen, so " + name
-                                            + " may bring itself straight back.\n\nIf that happens, choose "
-                                            + name + " or another app for the APPS button instead.", null, null);
+                            TvSetup.dialog(SettingsActivity.this, Buttons.name(code),
+                                    "If button 3 is APPS on your remote: Amazon's apps list opens inside Amazon's "
+                                            + "home screen, so " + name + " may bring itself straight back.\n\n"
+                                            + "If that happens, choose " + name + " or another app for button 3 "
+                                            + "instead.", null, null);
                         }
                     }
                 })
@@ -838,6 +863,9 @@ public class SettingsActivity extends Activity {
                 l.setTextColor(has ? FOCUS_TEXT : TEXT);
                 l.setTypeface(has ? MEDIUM : REGULAR);
                 v.setTextColor(has && valueColour == DIM ? FOCUS_DIM : valueColour);
+                // On the Preset app buttons page, light up that button on the remote.
+                if (has) diagram.highlight(key.startsWith("button:")
+                        ? Buttons.number(Integer.parseInt(key.substring(7))) : 0);
             }
         });
         if (sideways) {

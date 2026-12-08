@@ -20,7 +20,7 @@
  *     "homekeyd selftest" checks that every usage comes back as its key code (on a device of its own,
  *     held so that nothing reaches Fire OS).
  *  3. Home let go within HOLD_MS: tell the app ("HOME" over TCP 127.0.0.1:PORT), which opens the launcher.
- *     The same for the remote's app buttons (APPS, Netflix, Prime Video, Amazon Music: app_button), as
+ *     The same for the remote's four preset app buttons (app_button; 1 to 4, whatever is printed on them), as
  *     "KEY <code>": the app opens what the user chose for it, or says "NO" to leave it to Fire OS.
  *     Fire OS never sees that press, so its home screen never starts. If the app isn't connected, says
  *     "NO", or doesn't answer within ANSWER_MS, the press goes on to Fire OS after all, and the app's
@@ -67,9 +67,9 @@
 #define STATE_PATH DIR_PATH "state"          /* the remote's state: ok, notfound, nocopy, busy (see try_grab) */
 #define PORT 47811
 #define REMOTE_NAME "Amazon Fire TV Remote"
-/* The remote's app buttons (Amazon's own key codes, seen on a Fire TV Stick 4K Max remote). Each opens
- * what the user chose for it in Home Redirect, or does its normal thing. APPS opens Amazon's apps list
- * inside Amazon's home, which a launcher's own service (Monet's) may bounce straight back. */
+/* The remote's four preset app buttons, 1 to 4 (Amazon's own key codes: the same on every remote seen so
+ * far, though what's printed on them differs: 4K Max: Netflix, Prime Video, APPS, Amazon Music; Cube
+ * remotes: Netflix, Prime Video, YouTube, Disney+). Each opens what the user chose for it, or its normal thing. */
 #define KEY_AMZ_NETFLIX 0x2e8
 #define KEY_AMZ_PRIME 0x2e9
 #define KEY_AMZ_APPS 0x2ea
@@ -676,8 +676,8 @@ static int app_button(int code) {
     return code == KEY_AMZ_NETFLIX || code == KEY_AMZ_PRIME || code == KEY_AMZ_APPS || code == KEY_AMZ_MUSIC;
 }
 static const char *key_name(int code) {
-    return code == KEY_AMZ_NETFLIX ? "Netflix" : code == KEY_AMZ_PRIME ? "Prime Video"
-            : code == KEY_AMZ_APPS ? "APPS" : code == KEY_AMZ_MUSIC ? "Amazon Music" : "Home";
+    return code == KEY_AMZ_NETFLIX ? "App button 1" : code == KEY_AMZ_PRIME ? "App button 2"
+            : code == KEY_AMZ_APPS ? "App button 3" : code == KEY_AMZ_MUSIC ? "App button 4" : "Home";
 }
 
 static void home_tapped(int cp, int code) {

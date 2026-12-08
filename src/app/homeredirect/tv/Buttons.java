@@ -4,35 +4,43 @@ import android.content.Context;
 import android.content.SharedPreferences;
 
 /**
- * The remote's app buttons (APPS, Prime Video, Netflix, Amazon Music). While instant Home runs, the
- * helper (native/homekeyd.c) catches them like Home and asks the app ("KEY <code>"): each opens what
- * the user chose for it here (their launcher or an app), or does its normal thing.
+ * The remote's four preset app buttons. While instant Home runs, the helper (native/homekeyd.c)
+ * catches them like Home and asks the app ("KEY <code>"): each opens what the user chose for it here
+ * (their launcher or an app), or does its normal thing.
+ *
+ * Every Fire TV remote seen so far sends the same four codes, but what's printed on the buttons
+ * differs (Fire TV Stick 4K Max: Netflix, Prime Video, APPS, Amazon Music; Fire TV Cube remotes:
+ * Netflix, Prime Video, YouTube, Disney+), so they're called buttons 1 to 4, numbered left to
+ * right, top to bottom (ButtonsDiagram).
  */
 final class Buttons {
     private Buttons() {}
 
-    static final int APPS = 0x2ea;
-    static final int PRIME = 0x2e9;
-    static final int NETFLIX = 0x2e8;
-    static final int MUSIC = 0x2eb;
+    static final int ONE = 0x2e8;                       // Netflix on all the remotes seen
+    static final int TWO = 0x2e9;                       // Prime Video
+    static final int APPS = 0x2ea;                      // APPS on the 4K Max remote
+    static final int FOUR = 0x2eb;
 
-    /** In the order they're listed in the settings. */
-    static final int[] ALL = { APPS, PRIME, NETFLIX, MUSIC };
+    /** In order, 1 to 4. */
+    static final int[] ALL = { ONE, TWO, APPS, FOUR };
 
     /** A choice meaning the launcher (any other value is an app's package; none = its normal thing). */
     static final String LAUNCHER = "@launcher";
 
     private static final String OLD_APPS = "apps_button";   // a test build's single APPS setting
 
-    static String name(int code) {
-        return code == APPS ? "APPS" : code == PRIME ? "Prime Video" : code == NETFLIX ? "Netflix"
-                : code == MUSIC ? "Amazon Music" : "Button " + code;
+    /** 1 to 4, or 0 if it isn't one of them. */
+    static int number(int code) {
+        for (int i = 0; i < ALL.length; i++) if (ALL[i] == code) return i + 1;
+        return 0;
     }
 
-    /** What the button does without a choice. */
-    static String normal(int code) {
-        return code == APPS ? "Amazon apps list" : name(code);
+    static String name(int code) {
+        return "Button " + number(code);
     }
+
+    /** What a button without a choice shows: it does what's printed on it. */
+    static final String NORMAL = "Normal";
 
     private static String key(int code) { return "button_" + code; }
 
@@ -55,7 +63,6 @@ final class Buttons {
     }
 
     static boolean known(int code) {
-        for (int k : ALL) if (k == code) return true;
-        return false;
+        return number(code) > 0;
     }
 }
