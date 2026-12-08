@@ -171,7 +171,7 @@ public class SettingsActivity extends Activity {
         boolean kept = pm != null && pm.isIgnoringBatteryOptimizations(pkg);
         String launcher = target == null ? null : Launchers.label(this, target).toString();
 
-        // A page whose rows no longer apply (Remote buttons with the redirect off) closes itself.
+        // A page whose rows no longer apply (Remap app buttons with the redirect off) closes itself.
         if (PAGE_BUTTONS.equals(page) && !(on && launcher != null)) page = null;
         if (page != null) {
             buildPage(target, launcher);
@@ -247,8 +247,8 @@ public class SettingsActivity extends Activity {
             int changed = 0;
             for (int code : Buttons.ALL) if (!buttonValue(code, launcher).equals(Buttons.normal(code))) changed++;
             String value = changed == 0 ? "Normal" : changed + " changed";
-            if (on) row("page:" + PAGE_BUTTONS, "Remote buttons", value, false, openPage(PAGE_BUTTONS));
-            else disabledRow("page:" + PAGE_BUTTONS, "Remote buttons", value);
+            if (on) row("page:" + PAGE_BUTTONS, "Remap app buttons", value, false, openPage(PAGE_BUTTONS));
+            else disabledRow("page:" + PAGE_BUTTONS, "Remap app buttons", value);
         }
 
         // A waiting update stays here, where it can't be missed; the update settings have a page.
@@ -342,7 +342,7 @@ public class SettingsActivity extends Activity {
 
     private void buildPage(final String target, String launcher) {
         if (PAGE_BUTTONS.equals(page)) {
-            header("Remote buttons");
+            header("Remap app buttons");
             for (final int code : Buttons.ALL) {
                 final String choice = buttonChoice(code);
                 row("button:" + code, Buttons.name(code), buttonValue(code, launcher), false, new Runnable() { public void run() {
@@ -778,7 +778,7 @@ public class SettingsActivity extends Activity {
     }
 
     /**
-     * A row that doesn't apply right now (for example Remote buttons while the redirect is off):
+     * A row that doesn't apply right now (for example Remap app buttons while the redirect is off):
      * kept in its place, greyed out and skipped by the highlight, so the list doesn't jump about.
      */
     private void disabledRow(String key, String label, String value) {
