@@ -14,6 +14,7 @@ import android.os.PowerManager;
 import android.provider.Settings;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ImageView;
@@ -40,6 +41,7 @@ public class SettingsActivity extends Activity {
     private static final int BG_BOTTOM = Color.rgb(18, 18, 22);
     private static final int TEXT = Color.WHITE;
     private static final int DIM = Color.argb(150, 255, 255, 255);
+    private static final int GREY = Color.argb(70, 255, 255, 255);   // rows that don't apply right now
     private static final int FOCUS_TEXT = Color.rgb(20, 20, 24);
     private static final int FOCUS_DIM = Color.rgb(110, 110, 118);
     private static final int NEEDS = Color.rgb(255, 120, 100);
@@ -52,7 +54,11 @@ public class SettingsActivity extends Activity {
     private LinearLayout doneBar;                   // holds Done, pinned under the list
     private LinearLayout rows;                      // where row() adds to
     private String focusKey;
-    private boolean checkingNow;                    // a Check now is in progress
+    private ScrollView scroll;
+    // Which page is showing: the main list (null) or one of the pages a row opens.
+    private static final String PAGE_BUTTONS = "buttons", PAGE_UPDATES = "updates";
+    private String page;
+    private boolean checkingNow;                   // a Check now is in progress
     private TvSetup tvSetup;                        // "Set up on this TV"
 
     @Override
@@ -93,7 +99,7 @@ public class SettingsActivity extends Activity {
         list.setGravity(Gravity.CENTER_VERTICAL);
         list.setPadding(dp(40), dp(12), dp(4), dp(12));
         // Scrolls with the remote when the rows don't all fit; centred when they do.
-        ScrollView scroll = new ScrollView(this);
+        scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setVerticalFadingEdgeEnabled(true);
@@ -165,9 +171,17 @@ public class SettingsActivity extends Activity {
         boolean kept = pm != null && pm.isIgnoringBatteryOptimizations(pkg);
         String launcher = target == null ? null : Launchers.label(this, target).toString();
 
+        // A page whose rows no longer apply (Remote buttons with the redirect off) closes itself.
+        if (PAGE_BUTTONS.equals(page) && !(on && launcher != null)) page = null;
+        if (page != null) {
+            buildPage(target, launcher);
+            doneRow();
+            return;
+        }
+
         row("launcher", "Launcher", launcher == null ? "Choose" : launcher, launcher == null,
                 new Runnable() { public void run() { chooseLauncher(target); } });
-        row("enabled", "Redirect Home button", on ? "On" : "Off", false, new Runnable() { public void run() {
+        toggle("enabled", "Redirect Home button", on ? "On" : "Off", new Runnable() { public void run() {
             Prefs.get(SettingsActivity.this).edit().putBoolean(Prefs.KEY_ENABLED, !on).apply();
             redirectChanged(target, !on);
             FastHome.redirectChanged(SettingsActivity.this, !on);   // instant Home goes with it
@@ -180,7 +194,7 @@ public class SettingsActivity extends Activity {
             final boolean extraOn = Repair.isOn(this, extra);
             final String name = launcher;
             final boolean paused = Prefs.get(this).getBoolean(Prefs.KEY_FEATURES_PAUSED, false);
-            row("features", name + " features", extraOn ? "On" : paused ? "Paused" : "Off", false, new Runnable() { public void run() {
+            toggle("features", name + " features", extraOn ? "On" : paused ? "Paused" : "Off", new Runnable() { public void run() {
                 launcherFeatures(name, extra, !extraOn);
             }});
         }
@@ -188,14 +202,14 @@ public class SettingsActivity extends Activity {
         final String keepPkg = Prefs.get(this).getString(FastHome.KEY_KEEP_VPN, null);
         if (keepPkg != null && TvSetup.alwaysOnVpn(this) == null) {   // always-on: Android keeps it on, nothing to switch
             final boolean keepOn = FastHome.keptVpn(this) != null;
-            row("keepvpn", "Keep VPN on", keepOn ? "On" : "Off", false, new Runnable() { public void run() {
+            toggle("keepvpn", "Keep VPN on", keepOn ? "On" : "Off", new Runnable() { public void run() {
                 FastHome.setKeptVpn(SettingsActivity.this, null, !keepOn);
                 build();
             }});
         }
         // Instant Home (part of the redirect). Normally it runs by itself and needs no row. With an
-        // always-on VPN it only runs if started another way: then it's a setting here (On, with the
-        // choices behind it), or a Setup step below while it isn't running.
+        // always-on VPN it only runs if started another way: then it's a row here (On, or Set up
+        // while it isn't running, with the choices behind it; greyed Off while the redirect is off).
         boolean computerDone = a11y && bg && repair && logs && kept;
         final String instant = computerDone && on ? FastHome.state(this) : FastHome.READY;
         final boolean vpnBlocked = FastHome.VPN_BLOCKED.equals(instant);
@@ -216,46 +230,41 @@ public class SettingsActivity extends Activity {
                                 + "can't. Home still goes to your launcher, with the short loading screen.\n\n"
                                 + "Remove or switch off that app, then restart your Fire TV.", null, null);
             }});
-        } else if (vpnBlocked && FastHome.running()) {
-            row("instant", "Instant Home", "On", false, new Runnable() { public void run() { alwaysOnChoices(); } });
+        } else if (vpnBlocked) {
+            // Always in this place (On, Set up, or greyed Off below), so the list doesn't jump about.
+            boolean running = FastHome.running();
+            row("instant", "Instant Home", running ? "On" : "Set up", !running, new Runnable() { public void run() {
+                alwaysOnChoices();
+            }});
+        } else if (!on && computerDone && TvSetup.alwaysOnVpn(this) != null) {
+            // Stays in its place, greyed out, while the redirect is off, so the list doesn't jump.
+            disabledRow("instant", "Instant Home", "Off");
         }
 
-        // The remote's app buttons (caught by instant Home): their normal thing, the launcher, or an app.
-        if (on && launcher != null) {
-            header("Remote buttons");
-            for (final int code : Buttons.ALL) {
-                final String choice = Buttons.choice(this, code);
-                String value = choice == null || (!Buttons.LAUNCHER.equals(choice)
-                        && Launchers.appIntent(this, choice) == null) ? Buttons.normal(code)
-                        : Buttons.LAUNCHER.equals(choice) ? launcher : Launchers.label(this, choice).toString();
-                row("button:" + code, Buttons.name(code), value, false, new Runnable() { public void run() {
-                    chooseButton(code, target, choice);
-                }});
-            }
+        // The remote's app buttons (caught by instant Home) have a page of their own; greyed out
+        // while the redirect is off.
+        if (launcher != null) {
+            int changed = 0;
+            for (int code : Buttons.ALL) if (!buttonValue(code, launcher).equals(Buttons.normal(code))) changed++;
+            String value = changed == 0 ? "Normal" : changed + " changed";
+            if (on) row("page:" + PAGE_BUTTONS, "Remote buttons", value, false, openPage(PAGE_BUTTONS));
+            else disabledRow("page:" + PAGE_BUTTONS, "Remote buttons", value);
         }
 
+        // A waiting update stays here, where it can't be missed; the update settings have a page.
         final String update = Updates.available(this);
         if (update != null && Updates.enabled(this)) {
             row("update", "Update to " + update, "Update", true, new Runnable() { public void run() { showUpdate(); } });
         }
-        final boolean checking = Updates.enabled(this);
-        row("updatecheck", "Check for updates", checking ? "On" : "Off", false, new Runnable() { public void run() {
-            Prefs.get(SettingsActivity.this).edit().putBoolean(Updates.KEY_CHECK, !checking).apply();
-            build();
-        }});
-        if (checking && update == null) {
-            row("checknow", "Check now", checkingNow ? "Checking\u2026"
-                    : Updates.lastChecked(this) > 0 ? "Up to date" : "", false, new Runnable() { public void run() {
-                checkNow();
-            }});
-        }
+        row("page:" + PAGE_UPDATES, "Updates", Updates.enabled(this) ? "On" : "Off", false,
+                openPage(PAGE_UPDATES));
 
         // Setup: a single tick line once everything's done, so the screen fits without scrolling.
         // Until then, one row and one short command for everything that needs a computer.
         boolean installOk = !Updates.enabled(this) || Updates.canInstall(this);
-        // Instant Home needs the user: once (SETUP, ADB_OFF), or with an always-on VPN while it isn't running.
-        boolean instantNeeds = FastHome.SETUP.equals(instant) || FastHome.ADB_OFF.equals(instant)
-                || (vpnBlocked && !FastHome.running());
+        // Instant Home needs setting up once (SETUP, ADB_OFF). With an always-on VPN its row stays
+        // up with the other settings instead (see above).
+        boolean instantNeeds = FastHome.SETUP.equals(instant) || FastHome.ADB_OFF.equals(instant);
         if (computerDone && installOk && !instantNeeds) {
             list.addView(new View(this), new LinearLayout.LayoutParams(1, dp(14)));
             setup("Setup complete", true, null, null);
@@ -284,19 +293,99 @@ public class SettingsActivity extends Activity {
         }
         if (instantNeeds) {
             row("setup:instant", "Instant Home", "Set up", true, new Runnable() { public void run() {
-                if (vpnBlocked) alwaysOnChoices();
-                else FastHome.selected(SettingsActivity.this, rebuild);
+                FastHome.selected(SettingsActivity.this, rebuild);
             }});
         }
 
-        // Done sits below the list, always on screen.
+        doneRow();
+    }
+
+    /** Done sits below the list, always on screen. On a page it goes back to the main list. */
+    private void doneRow() {
         doneBar.removeAllViews();
         rows = doneBar;
         row("done", "Done", "", false, new Runnable() { public void run() {
+            if (page != null) {
+                closePage();
+                return;
+            }
             Toast.makeText(SettingsActivity.this, "Settings saved", Toast.LENGTH_SHORT).show();
             finish();
         }});
         rows = list;
+    }
+
+    // ================================================================== pages
+
+    private Runnable openPage(final String p) {
+        return new Runnable() { public void run() {
+            page = p;
+            focusKey = null;                          // start on the page's first row
+            scroll.scrollTo(0, 0);
+            build();
+        }};
+    }
+
+    /** Back to the main list, on the row that opened the page. */
+    private void closePage() {
+        focusKey = "page:" + page;
+        page = null;
+        scroll.scrollTo(0, 0);
+        build();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (page != null) closePage();
+        else super.onBackPressed();
+    }
+
+    private void buildPage(final String target, String launcher) {
+        if (PAGE_BUTTONS.equals(page)) {
+            header("Remote buttons");
+            for (final int code : Buttons.ALL) {
+                final String choice = buttonChoice(code);
+                row("button:" + code, Buttons.name(code), buttonValue(code, launcher), false, new Runnable() { public void run() {
+                    chooseButton(code, target, choice);
+                }});
+            }
+        } else if (PAGE_UPDATES.equals(page)) {
+            header("Updates");
+            final String update = Updates.available(this);
+            final boolean checking = Updates.enabled(this);
+            if (update != null && checking) {
+                row("update", "Update to " + update, "Update", true, new Runnable() { public void run() { showUpdate(); } });
+            }
+            toggle("updatecheck", "Check for updates", checking ? "On" : "Off", new Runnable() { public void run() {
+                Prefs.get(SettingsActivity.this).edit().putBoolean(Updates.KEY_CHECK, !checking).apply();
+                build();
+            }});
+            if (!checking) {
+                disabledRow("checknow", "Check now", "");  // stays in place, greyed out, so the list doesn't jump
+            } else if (update == null) {
+                row("checknow", "Check now", checkingNow ? "Checking\u2026"
+                        : Updates.lastChecked(this) > 0 ? "Up to date" : "", false, new Runnable() { public void run() {
+                    checkNow();
+                }});
+            }
+        }
+    }
+
+    /**
+     * What a remote button's row shows. A button set to the app it normally opens (Netflix to
+     * Netflix) shows its normal name, so it doesn't count as changed.
+     */
+    private String buttonValue(int code, String launcher) {
+        String choice = buttonChoice(code);
+        return choice == null ? Buttons.normal(code)
+                : Buttons.LAUNCHER.equals(choice) ? launcher : Launchers.label(this, choice).toString();
+    }
+
+    /** What a remote button is set to open, or null for its normal thing (also when the app has gone). */
+    private String buttonChoice(int code) {
+        String choice = Buttons.choice(this, code);
+        if (choice == null || Buttons.LAUNCHER.equals(choice)) return choice;
+        return Launchers.appIntent(this, choice) == null ? null : choice;
     }
 
     // ================================================================== actions
@@ -677,7 +766,41 @@ public class SettingsActivity extends Activity {
      * One Apple TV-style row: label on the left, value on the right. Highlighted, it becomes a
      * white rounded bar with dark text and a soft shadow, without changing size.
      */
-    private void row(final String key, String label, String value, boolean attention, final Runnable action) {
+    private void row(String key, String label, String value, boolean attention, Runnable action) {
+        row(key, label, value, attention, action, false);
+    }
+
+    /**
+     * An On/Off row: left and right switch it too, like Select.
+     */
+    private void toggle(String key, String label, String value, Runnable action) {
+        row(key, label, value, false, action, true);
+    }
+
+    /**
+     * A row that doesn't apply right now (for example Remote buttons while the redirect is off):
+     * kept in its place, greyed out and skipped by the highlight, so the list doesn't jump about.
+     */
+    private void disabledRow(String key, String label, String value) {
+        LinearLayout r = new LinearLayout(this);
+        r.setBaselineAligned(false);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(dp(18), 0, dp(18), 0);
+        TextView l = text(r, label, 17, GREY, REGULAR);
+        l.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        l.setSingleLine(true);
+        l.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        TextView v = text(r, value, 16, GREY, REGULAR);
+        v.setSingleLine(true);
+        v.setPadding(dp(12), 0, 0, 0);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
+        lp.topMargin = dp(3);
+        rows.addView(r, lp);
+        if (key.equals(focusKey)) focusKey = null;   // can't be highlighted: let the next row take it
+    }
+
+    private void row(final String key, String label, final String value, boolean attention, final Runnable action,
+                     final boolean sideways) {
         LinearLayout r = new LinearLayout(this);
         r.setBaselineAligned(false);   // centre label and value instead of lining up baselines
         r.setGravity(Gravity.CENTER_VERTICAL);
@@ -702,6 +825,19 @@ public class SettingsActivity extends Activity {
                 v.setTextColor(has && valueColour == DIM ? FOCUS_DIM : valueColour);
             }
         });
+        if (sideways) {
+            r.setOnKeyListener(new View.OnKeyListener() {
+                @Override public boolean onKey(View view, int code, KeyEvent e) {
+                    if (code != KeyEvent.KEYCODE_DPAD_LEFT && code != KeyEvent.KEYCODE_DPAD_RIGHT) return false;
+                    // One switch per press: holding the button doesn't flip it back and forth.
+                    if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
+                        focusKey = key;
+                        if (action != null) action.run();
+                    }
+                    return true;
+                }
+            });
+        }
         r.setOnClickListener(new View.OnClickListener() { public void onClick(View view) {
             focusKey = key;
             if (action != null) action.run();
