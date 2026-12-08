@@ -31,7 +31,9 @@ import android.widget.TextView;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -78,6 +80,11 @@ public class RedirectService extends AccessibilityService
     // Some apps open the built-in home on purpose, e.g. a launcher's "System settings" button
     // goes Settings -> Amazon home -> Amazon settings. Don't redirect for this long after that.
     private static final long APP_HANDOFF = 2500;
+    // Fire OS's own screens that open the built-in home when they're done, as a Home press would:
+    // the profile picker shown on wake-up ("Who's watching?") and the consent screen before it.
+    // When one of these opens it, redirect as usual.
+    private static final Set<String> WAKE_SCREENS = new HashSet<>(Arrays.asList(
+            "com.amazon.ftv.profilepicker", "com.amazon.tv.consents"));
     // Without the system log we can't tell who opened the home screen, so wait this long to
     // see whether it's about to move on to another screen (like Settings) before redirecting.
     private static final long SETTLE_NO_LOG = 150;
@@ -264,23 +271,41 @@ public class RedirectService extends AccessibilityService
         if (p != null) p.destroy();
     }
 
-    /** Fire OS is opening a home screen. uid 0/1000 = the system (Home pressed). */
+    /** Fire OS is opening a home screen. uid 0/1000 = the system (Home pressed); see also WAKE_SCREENS. */
     private void onHomeStarting(String pkg, int uid) {
         if (running != this) return;                            // a late line after the service stopped
         if (!usable || !stockHomes.containsKey(pkg)) return;   // ignores our own launches
+        String why = "Home pressed";
         if (uid != 0 && uid != 1000) {
-            // An app opened it deliberately (e.g. on its way to Fire TV Settings): leave it.
-            appHandoffUntil = SystemClock.uptimeMillis() + APP_HANDOFF;
-            Log.i(TAG, "built-in home opened by an app (uid " + uid + "), not redirecting");
-            if (redirecting) finishRedirect();
-            return;
+            String opener = wakeScreen(uid);
+            if (opener == null) {
+                // An app opened it deliberately (e.g. on its way to Fire TV Settings): leave it.
+                appHandoffUntil = SystemClock.uptimeMillis() + APP_HANDOFF;
+                Log.i(TAG, "built-in home opened by an app (uid " + uid + " " + packagesOf(uid)
+                        + "), not redirecting");
+                if (redirecting) finishRedirect();
+                return;
+            }
+            why = "built-in home opened by " + opener;
         }
         appHandoffUntil = 0;
-        beginRedirect("Home pressed");
+        beginRedirect(why);
         // Don't open the launcher yet: wait for the built-in home to settle (window event),
         // or open it anyway after a short wait.
         main.removeCallbacks(fallbackOpen);
         main.postDelayed(fallbackOpen, FALLBACK_OPEN);
+    }
+
+    /** The Fire OS screen in WAKE_SCREENS that runs as this uid, or null. */
+    private String wakeScreen(int uid) {
+        String[] pkgs = getPackageManager().getPackagesForUid(uid);
+        if (pkgs != null) for (String p : pkgs) if (WAKE_SCREENS.contains(p)) return p;
+        return null;
+    }
+
+    private String packagesOf(int uid) {
+        String[] pkgs = getPackageManager().getPackagesForUid(uid);
+        return pkgs == null ? "?" : Arrays.toString(pkgs);
     }
 
     // ------------------------------------------------------------------ detection: fast Home helper
