@@ -184,6 +184,16 @@ public class SettingsActivity extends Activity {
                 launcherFeatures(name, extra, !extraOn);
             }});
         }
+        // The remote's APPS button (caught by instant Home): the launcher, or an app of the user's choice.
+        if (on && launcher != null) {
+            final String appsPkg = Prefs.appsButton(this);
+            final String appsName = Prefs.APPS_AMAZON.equals(appsPkg) ? "Amazon apps list"
+                    : appsPkg == null || Launchers.appIntent(this, appsPkg) == null
+                    ? launcher : Launchers.label(this, appsPkg).toString();
+            row("appsbutton", "APPS button", appsName, false, new Runnable() { public void run() {
+                chooseAppsButton(target, appsPkg);
+            }});
+        }
         // Keep my VPN on: chosen for instant Home instead of an always-on VPN (see alwaysOnChoices).
         final String keepPkg = Prefs.get(this).getString(FastHome.KEY_KEEP_VPN, null);
         if (keepPkg != null && TvSetup.alwaysOnVpn(this) == null) {   // always-on: Android keeps it on, nothing to switch
@@ -319,6 +329,35 @@ public class SettingsActivity extends Activity {
                     @Override public void onClick(DialogInterface d, int which) {
                         Prefs.get(SettingsActivity.this).edit()
                                 .putString(Prefs.KEY_TARGET, choices.get(which)).apply();
+                        d.dismiss();
+                        build();
+                    }
+                })
+                .show();
+    }
+
+    /** What the remote's APPS button opens: the launcher, Amazon's apps list, or any app. */
+    private void chooseAppsButton(String launcherPkg, String current) {
+        final List<String> apps = Launchers.apps(this);
+        apps.remove(launcherPkg);
+        apps.add(0, null);                              // null: the launcher
+        apps.add(1, Prefs.APPS_AMAZON);
+        String[] names = new String[apps.size()];
+        int checked = 0;
+        for (int i = 0; i < names.length; i++) {
+            String p = apps.get(i);
+            names[i] = p == null ? Launchers.label(this, launcherPkg) + " (your launcher)"
+                    : Prefs.APPS_AMAZON.equals(p) ? "Amazon apps list"
+                    : Launchers.label(this, p).toString();
+            if (p != null && p.equals(current)) checked = i;
+        }
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("APPS button opens")
+                .setSingleChoiceItems(names, checked, new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int which) {
+                        String p = apps.get(which);
+                        if (p == null) Prefs.get(SettingsActivity.this).edit().remove(Prefs.KEY_APPS_BUTTON).apply();
+                        else Prefs.get(SettingsActivity.this).edit().putString(Prefs.KEY_APPS_BUTTON, p).apply();
                         d.dismiss();
                         build();
                     }

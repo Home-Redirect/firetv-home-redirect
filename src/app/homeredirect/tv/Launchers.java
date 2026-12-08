@@ -97,4 +97,35 @@ final class Launchers {
                 | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NO_ANIMATION);
         return i;
     }
+
+    /** How to open an app the normal way (as from the apps list), or null if it can't be. */
+    static Intent appIntent(Context c, String pkg) {
+        if (pkg == null) return null;
+        PackageManager pm = c.getPackageManager();
+        Intent i = pm.getLeanbackLaunchIntentForPackage(pkg);
+        if (i == null) i = pm.getLaunchIntentForPackage(pkg);
+        if (i == null) return null;
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+        return i;
+    }
+
+    /** Apps that can be opened from the apps list (not this one), sorted by name. */
+    static List<String> apps(final Context c) {
+        PackageManager pm = c.getPackageManager();
+        Set<String> seen = new HashSet<>();
+        String[] cats = { Intent.CATEGORY_LEANBACK_LAUNCHER, Intent.CATEGORY_LAUNCHER };
+        for (String cat : cats) {
+            for (ResolveInfo ri : pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(cat), 0)) {
+                if (ri.activityInfo != null) seen.add(ri.activityInfo.packageName);
+            }
+        }
+        seen.remove(c.getPackageName());
+        List<String> out = new ArrayList<>(seen);
+        final Map<String, String> names = new HashMap<>();
+        for (String p : out) names.put(p, label(c, p).toString());
+        java.util.Collections.sort(out, new java.util.Comparator<String>() {
+            @Override public int compare(String a, String b) { return names.get(a).compareToIgnoreCase(names.get(b)); }
+        });
+        return out;
+    }
 }

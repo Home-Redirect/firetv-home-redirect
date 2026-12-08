@@ -294,6 +294,12 @@ final class FastHome {
                     boolean ok = RedirectService.takeHomeFromHelper();
                     out.write((ok ? "OK\n" : "NO\n").getBytes("UTF-8"));
                     out.flush();
+                } else if (line.equals("APPS")) {
+                    // The remote's APPS button: the chosen app, or the launcher (Amazon's apps
+                    // list opens inside its own home, which a launcher may bounce straight back).
+                    boolean ok = RedirectService.takeAppsFromHelper();
+                    out.write((ok ? "OK\n" : "NO\n").getBytes("UTF-8"));
+                    out.flush();
                 } else if (line.equals("RELEASED")) {
                     released = true;
                 } else if (line.startsWith("REMOTE ")) {
