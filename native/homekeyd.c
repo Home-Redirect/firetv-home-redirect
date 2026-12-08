@@ -68,8 +68,9 @@
 #define PORT 47811
 #define REMOTE_NAME "Amazon Fire TV Remote"
 /* The remote's four preset app buttons, 1 to 4 (Amazon's own key codes: the same on every remote seen so
- * far, though what's printed on them differs: 4K Max: Netflix, Prime Video, APPS, Amazon Music; Cube
- * remotes: Netflix, Prime Video, YouTube, Disney+). Each opens what the user chose for it, or its normal thing. */
+ * far, though what's printed on them differs: 4K Max: Prime Video, Netflix, APPS, Amazon Music; Cube
+ * remotes: Prime Video, Netflix, YouTube, Disney+; numbered left to right, top to bottom). Each opens
+ * what the user chose for it, or its normal thing. */
 #define KEY_AMZ_NETFLIX 0x2e8
 #define KEY_AMZ_PRIME 0x2e9
 #define KEY_AMZ_APPS 0x2ea
@@ -676,7 +677,7 @@ static int app_button(int code) {
     return code == KEY_AMZ_NETFLIX || code == KEY_AMZ_PRIME || code == KEY_AMZ_APPS || code == KEY_AMZ_MUSIC;
 }
 static const char *key_name(int code) {
-    return code == KEY_AMZ_NETFLIX ? "App button 1" : code == KEY_AMZ_PRIME ? "App button 2"
+    return code == KEY_AMZ_PRIME ? "App button 1" : code == KEY_AMZ_NETFLIX ? "App button 2"
             : code == KEY_AMZ_APPS ? "App button 3" : code == KEY_AMZ_MUSIC ? "App button 4" : "Home";
 }
 

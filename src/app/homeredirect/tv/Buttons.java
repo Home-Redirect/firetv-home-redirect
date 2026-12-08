@@ -9,20 +9,22 @@ import android.content.SharedPreferences;
  * (their launcher or an app), or does its normal thing.
  *
  * Every Fire TV remote seen so far sends the same four codes, but what's printed on the buttons
- * differs (Fire TV Stick 4K Max: Netflix, Prime Video, APPS, Amazon Music; Fire TV Cube remotes:
- * Netflix, Prime Video, YouTube, Disney+), so they're called buttons 1 to 4, numbered left to
+ * differs (Fire TV Stick 4K Max: Prime Video, Netflix, APPS, Amazon Music; Fire TV Cube remotes:
+ * Prime Video, Netflix, YouTube, Disney+), so they're called buttons 1 to 4, numbered left to
  * right, top to bottom (ButtonsDiagram).
  */
 final class Buttons {
     private Buttons() {}
 
-    static final int ONE = 0x2e8;                       // Netflix on all the remotes seen
-    static final int TWO = 0x2e9;                       // Prime Video
-    static final int APPS = 0x2ea;                      // APPS on the 4K Max remote
-    static final int FOUR = 0x2eb;
+    // Where they sit on the 4K Max remote (Arron's photo): Prime Video top left, Netflix top right,
+    // APPS bottom left, Amazon Music bottom right.
+    static final int TOP_LEFT = 0x2e9;                  // Prime Video on all the remotes seen
+    static final int TOP_RIGHT = 0x2e8;                 // Netflix
+    static final int APPS = 0x2ea;                      // bottom left: APPS on the 4K Max remote
+    static final int BOTTOM_RIGHT = 0x2eb;
 
     /** In order, 1 to 4. */
-    static final int[] ALL = { ONE, TWO, APPS, FOUR };
+    static final int[] ALL = { TOP_LEFT, TOP_RIGHT, APPS, BOTTOM_RIGHT };
 
     /** A choice meaning the launcher (any other value is an app's package; none = its normal thing). */
     static final String LAUNCHER = "@launcher";
