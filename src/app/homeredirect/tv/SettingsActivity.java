@@ -364,9 +364,10 @@ public class SettingsActivity extends Activity {
                         d.dismiss();
                         build();
                         // Amazon's apps list opens inside Amazon's home, which a launcher with its own
-                        // service (Monet's) may bounce straight back.
-                        if (code == Buttons.APPS && p == null
-                                && Launchers.accessibilityService(SettingsActivity.this, launcherPkg) != null) {
+                        // service (Monet's) may bounce straight back, but only while that service is on.
+                        ComponentName own = code == Buttons.APPS && p == null
+                                ? Launchers.accessibilityService(SettingsActivity.this, launcherPkg) : null;
+                        if (own != null && Repair.isOn(SettingsActivity.this, own)) {
                             String name = Launchers.label(SettingsActivity.this, launcherPkg).toString();
                             TvSetup.dialog(SettingsActivity.this, "APPS button",
                                     "Amazon's apps list opens inside Amazon's home screen, so " + name
