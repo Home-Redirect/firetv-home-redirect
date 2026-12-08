@@ -88,6 +88,10 @@ public class RedirectService extends AccessibilityService
     // Without the system log we can't tell who opened the home screen, so wait this long to
     // see whether it's about to move on to another screen (like Settings) before redirecting.
     private static final long SETTLE_NO_LOG = 150;
+    // A Home press that wakes the TV: Fire OS opens its own home as it wakes, just after we've
+    // opened the launcher. For this long after such a press, that is taken as part of the press.
+    private static final long WAKE_HOME = 8000;
+    private static final long JUST_WOKE = 2000;          // screen on this recently: the press woke it
 
     private final Handler main = new Handler(Looper.getMainLooper());
 
@@ -101,6 +105,9 @@ public class RedirectService extends AccessibilityService
     private boolean targetArrived;
     private String lastStockActivity = "";          // last built-in launcher screen we saw
     private long appHandoffUntil;                   // built-in home was opened by an app
+    private boolean screenOn = true;
+    private long screenOnAt;                        // uptime the screen last came on
+    private long wakeHomeUntil;                     // a Home press just woke the TV
 
     // cover
     private WindowManager wm;
@@ -133,6 +140,11 @@ public class RedirectService extends AccessibilityService
         f.addAction(Intent.ACTION_PACKAGE_REPLACED);
         f.addDataScheme("package");
         registerReceiver(packagesChanged, f);
+        IntentFilter sf = new IntentFilter(Intent.ACTION_SCREEN_ON);
+        sf.addAction(Intent.ACTION_SCREEN_OFF);
+        registerReceiver(screenChanged, sf);
+        android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);
+        screenOn = pm == null || pm.isInteractive();
         reload();
         startLogWatcher();
         Log.i(TAG, "running; launcher=" + target + " built-in homes=" + stockHomes.keySet()
@@ -145,12 +157,22 @@ public class RedirectService extends AccessibilityService
         if (running == this) running = null;
         Prefs.get(this).unregisterOnSharedPreferenceChangeListener(this);
         try { unregisterReceiver(packagesChanged); } catch (Exception ignored) { }
+        try { unregisterReceiver(screenChanged); } catch (Exception ignored) { }
         stopLogWatcher();
         main.removeCallbacksAndMessages(null);
         removeCover();
         removeNotice();
         super.onDestroy();
     }
+
+    private final BroadcastReceiver screenChanged = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) {
+            boolean on = Intent.ACTION_SCREEN_ON.equals(i.getAction());
+            if (on && !screenOn) screenOnAt = SystemClock.uptimeMillis();
+            screenOn = on;
+            if (redirecting || SystemClock.uptimeMillis() < wakeHomeUntil) Log.i(TAG, "screen " + (on ? "on" : "off"));
+        }
+    };
 
     @Override
     public void onInterrupt() {
@@ -289,10 +311,19 @@ public class RedirectService extends AccessibilityService
             why = "built-in home opened by " + opener;
         }
         appHandoffUntil = 0;
-        beginRedirect(why);
+        boolean afterWake = SystemClock.uptimeMillis() < wakeHomeUntil;
+        beginRedirect(afterWake ? why + ", just after Home woke the TV" : why);
+        main.removeCallbacks(fallbackOpen);
+        if (afterWake) {
+            // Our launcher is already open (or opening) behind it: bring it straight back. The
+            // cover stays until the launcher is in front again (see finishLater).
+            lastOpen = 0;
+            openTarget("Fire OS opened its home on waking");
+            main.postDelayed(fallbackOpen, RELAUNCH_GAP);
+            return;
+        }
         // Don't open the launcher yet: wait for the built-in home to settle (window event),
         // or open it anyway after a short wait.
-        main.removeCallbacks(fallbackOpen);
         main.postDelayed(fallbackOpen, FALLBACK_OPEN);
     }
 
@@ -323,7 +354,20 @@ public class RedirectService extends AccessibilityService
     }
 
     private void openFromHelper() {
-        if (redirecting) finishRedirect();
+        long now = SystemClock.uptimeMillis();
+        if (!screenOn || now - screenOnAt < JUST_WOKE) {
+            // This press woke the TV, and Fire OS opens its own home as it wakes: that comes
+            // after the launcher below, so catch it straight away (onHomeStarting).
+            wakeHomeUntil = now + WAKE_HOME;
+            Log.i(TAG, "Home woke the TV (screen " + (screenOn ? "on " + (now - screenOnAt) + " ms" : "off") + ")");
+        }
+        if (redirecting) {
+            // The built-in home is already on its way (e.g. Fire OS's own on waking): don't
+            // lift the cover over it, just open the launcher as part of that redirect.
+            lastOpen = 0;
+            openTarget("Home from the helper during a redirect");
+            return;
+        }
         Intent i = Launchers.openIntent(this, target);
         if (i == null) return;
         // No cover here, so fade like a real Home press: the current app
@@ -409,6 +453,17 @@ public class RedirectService extends AccessibilityService
     }
 
     private final Runnable finishLater = new Runnable() { @Override public void run() {
+        String top = topAppPackage();
+        if (top != null && stockHomes.containsKey(top)) {
+            // The built-in home came back in front of the launcher (as on waking): never lift
+            // the cover onto it. Open the launcher again and wait for it (coverLimit still holds).
+            Log.i(TAG, "built-in home in front again before the reveal");
+            targetArrived = false;
+            openTarget("built-in home back in front");
+            main.removeCallbacks(poll);
+            main.postDelayed(poll, POLL);
+            return;
+        }
         finishRedirect();
         afterHome();
     }};
