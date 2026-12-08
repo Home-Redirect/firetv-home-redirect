@@ -477,7 +477,7 @@ public class SettingsActivity extends Activity {
         int checked = 0;
         for (int i = 0; i < names.length; i++) {
             String p = apps.get(i);
-            names[i] = p == null ? "Normal (what's on the button)"
+            names[i] = p == null ? "Default (what's printed on the button)"
                     : Buttons.LAUNCHER.equals(p) ? Launchers.label(this, launcherPkg) + " (your launcher)"
                     : Launchers.label(this, p).toString();
             if (p == null ? current == null : p.equals(current)) checked = i;

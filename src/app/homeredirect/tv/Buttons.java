@@ -41,8 +41,8 @@ final class Buttons {
         return "Button " + number(code);
     }
 
-    /** What a button without a choice shows: it does what's printed on it. */
-    static final String NORMAL = "Normal";
+    /** What a button without a choice shows: it does what's printed on it (the default). */
+    static final String NORMAL = "Default";
 
     private static String key(int code) { return "button_" + code; }
 
