@@ -337,12 +337,14 @@ final class FastHome {
                     out.flush();
                 } else if (line.startsWith("KEY ")) {
                     // One of the remote's app buttons: what the user chose for it, or NO to leave it
-                    // to Fire OS.
+                    // to Fire OS. Paused (redirect off): always NO, like Home.
                     boolean ok = false;
-                    try {
-                        int code = Integer.parseInt(line.substring(4).trim());
-                        ok = Buttons.known(code) && RedirectService.takeButtonFromHelper(code);
-                    } catch (NumberFormatException ignored) { }
+                    if (Prefs.enabled(c)) {
+                        try {
+                            int code = Integer.parseInt(line.substring(4).trim());
+                            ok = Buttons.known(code) && RedirectService.takeButtonFromHelper(code);
+                        } catch (NumberFormatException ignored) { }
+                    }
                     out.write((ok ? "OK\n" : "NO\n").getBytes("UTF-8"));
                     out.flush();
                 } else if (line.equals("RELEASED")) {

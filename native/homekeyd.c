@@ -425,9 +425,22 @@ static void tap(int cp, int code) { key_out(cp, code, 1); key_out(cp, code, 0); 
 
 /* A press we keep from Fire OS wakes nothing, so wake the TV (or end the screensaver) ourselves, from a
  * one-key device of our own: KEY_WAKEUP does nothing when it's already awake. (Stickman's idea.) */
+static int wuhid;                                   /* the wake device is a uhid one */
 static int make_wake(void) {
-    int fd = open("/dev/uinput", O_WRONLY | O_CLOEXEC | O_NONBLOCK);
-    if (fd < 0) return -1;
+    int forced = access(FORCE_UHID_PATH, F_OK) == 0;
+    int fd = forced ? -1 : open("/dev/uinput", O_WRONLY | O_CLOEXEC | O_NONBLOCK);
+    if (fd < 0) {
+        /* No uinput (Fire TV Cube 3rd gen): a uhid device of its own. Not the remote's copy: that gets
+         * the remote's key layout, which has no WAKEUP, so Fire OS would drop it. This one has its own
+         * vendor and product, so it gets Generic.kl (key 143 WAKEUP). */
+        struct input_id id; memset(&id, 0, sizeof id);
+        id.bustype = BUS_VIRTUAL; id.vendor = 0x1209; id.product = 0x4852; id.version = 1;
+        fd = make_uhid("Home Redirect Wake", &id, "homeredirect-wake");
+        if (fd < 0) { alog("wake device not made"); return -1; }
+        wuhid = 1;
+        alog("wake device made (uhid)");
+        return fd;
+    }
     ioctl(fd, UI_SET_EVBIT, EV_KEY); ioctl(fd, UI_SET_EVBIT, EV_SYN);
     ioctl(fd, UI_SET_KEYBIT, KEY_WAKEUP);
     ioctl(fd, UI_SET_PHYS, VIRT_PHYS);
@@ -441,8 +454,16 @@ static int make_wake(void) {
 }
 
 static void wake_tv(int cp) {
-    if (wfd < 0) {                                  /* no uinput: wake through the remote's uhid copy */
+    if (wfd < 0) {                                  /* no wake device: try the remote's uhid copy */
         if (cp >= 0 && cp < ncopy && copies[cp].uhid && copies[cp].fd >= 0) uhid_wake(&copies[cp]);
+        return;
+    }
+    if (wuhid) {
+        uhid_drain(wfd);
+        unsigned char r[2] = { 3, 3 };              /* System Wake Up down... */
+        uhid_report(wfd, r, 2);
+        r[1] = 0;                                   /* ...and up */
+        uhid_report(wfd, r, 2);
         return;
     }
     struct input_event ev[4]; memset(ev, 0, sizeof ev);
