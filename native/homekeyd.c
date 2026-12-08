@@ -19,8 +19,9 @@
  *     A file named use-uhid in DIR_PATH forces this, for testing on TVs where uinput works.
  *     "homekeyd selftest" checks that every usage comes back as its key code (on a device of its own,
  *     held so that nothing reaches Fire OS).
- *  3. Home let go within HOLD_MS: tell the app ("HOME" over TCP 127.0.0.1:PORT; "APPS" for the APPS button,
- *     KEY_AMZ_APPS), which opens the launcher (or, for APPS, the app chosen for it).
+ *  3. Home let go within HOLD_MS: tell the app ("HOME" over TCP 127.0.0.1:PORT), which opens the launcher.
+ *     The same for the remote's app buttons (APPS, Netflix, Prime Video, Amazon Music: app_button), as
+ *     "KEY <code>": the app opens what the user chose for it, or says "NO" to leave it to Fire OS.
  *     Fire OS never sees that press, so its home screen never starts. If the app isn't connected, says
  *     "NO", or doesn't answer within ANSWER_MS, the press goes on to Fire OS after all, and the app's
  *     normal redirect deals with it.
@@ -30,7 +31,7 @@
  *     until the user switches it on again.
  * If this process ends for any reason, the kernel gives the remote straight back to Fire OS.
  *
- * Lines to the app:   "HELLO <version>", "REMOTE <state>", "HOME", "APPS", "RELEASED"
+ * Lines to the app:   "HELLO <version>", "REMOTE <state>", "HOME", "KEY <code>", "RELEASED"
  * Lines from the app: "OK" (launcher opened), "NO" (pass Home on), "PING" (-> "PONG"), "STOP" (exit)
  */
 #define _GNU_SOURCE
@@ -66,10 +67,13 @@
 #define STATE_PATH DIR_PATH "state"          /* the remote's state: ok, notfound, nocopy, busy (see try_grab) */
 #define PORT 47811
 #define REMOTE_NAME "Amazon Fire TV Remote"
-#define KEY_AMZ_APPS 0x2ea                   /* the remote's APPS button: Amazon's apps list, which opens
-                                             * inside Amazon's home (a launcher's own service may then
-                                             * bounce it straight back), so it opens the launcher
-                                             * or the app chosen for it, like Home */
+/* The remote's app buttons (Amazon's own key codes, seen on a Fire TV Stick 4K Max remote). Each opens
+ * what the user chose for it in Home Redirect, or does its normal thing. APPS opens Amazon's apps list
+ * inside Amazon's home, which a launcher's own service (Monet's) may bounce straight back. */
+#define KEY_AMZ_NETFLIX 0x2e8
+#define KEY_AMZ_PRIME 0x2e9
+#define KEY_AMZ_APPS 0x2ea
+#define KEY_AMZ_MUSIC 0x2eb
 #define VIRT_PHYS "homeredirect/virtual"     /* our own virtual devices: never taken for the remote */
 #define OTHER_VIRT_PHYS "remapd/virtual"     /* Stickman's */
 #define HOLD_MS 600                          /* Stickman's hold time: shorter is a tap, longer reaches Fire OS */
@@ -653,11 +657,20 @@ static void try_grab(void) {
 }
 
 /* ---- Home ---- */
-static const char *key_name(int code) { return code == KEY_AMZ_APPS ? "APPS" : "Home"; }
+static int app_button(int code) {
+    return code == KEY_AMZ_NETFLIX || code == KEY_AMZ_PRIME || code == KEY_AMZ_APPS || code == KEY_AMZ_MUSIC;
+}
+static const char *key_name(int code) {
+    return code == KEY_AMZ_NETFLIX ? "Netflix" : code == KEY_AMZ_PRIME ? "Prime Video"
+            : code == KEY_AMZ_APPS ? "APPS" : code == KEY_AMZ_MUSIC ? "Amazon Music" : "Home";
+}
 
 static void home_tapped(int cp, int code) {
     wake_tv(cp);
-    if (send_all(code == KEY_AMZ_APPS ? "APPS\n" : "HOME\n") > 0) {
+    char line[24];
+    if (app_button(code)) snprintf(line, sizeof line, "KEY %d\n", code);
+    else snprintf(line, sizeof line, "HOME\n");
+    if (send_all(line) > 0) {
         answer_by = now_ms() + ANSWER_MS; answer_code = code; answer_copy = cp;
     } else {
         tap(cp, code);
@@ -669,7 +682,11 @@ static void app_answered(const char *line) {
     if (!answer_by) return;
     long long took = now_ms() - (answer_by - ANSWER_MS);
     answer_by = 0;
-    if (!strcmp(line, "OK")) { alog("%s -> launcher (app answered in %lld ms)", key_name(answer_code), took); return; }
+    if (!strcmp(line, "OK")) {
+        alog("%s -> %s (app answered in %lld ms)", key_name(answer_code),
+                app_button(answer_code) ? "the app chosen for it" : "launcher", took);
+        return;
+    }
     tap(answer_copy, answer_code);
     alog("%s -> Fire OS (app said no)", key_name(answer_code));
 }
@@ -680,7 +697,7 @@ static void handle(const struct rem *r, struct input_event *ev) {
     int c = ev->code, v = ev->value;
     if (c == KEY_BACK) back_down_at = v == 1 ? now_ms() : v == 2 ? back_down_at : 0;
     if (!r->grabbed) return;                        /* Fire OS sees it directly */
-    if (c == KEY_HOMEPAGE || c == KEY_HOME || c == KEY_AMZ_APPS) {
+    if (c == KEY_HOMEPAGE || c == KEY_HOME || app_button(c)) {
         if (hstate == H_IDLE && v == 1) { hstate = H_WAIT; hcode = c; hcopy = cp; hdown_at = now_ms(); return; }
         if (hstate == H_WAIT && c == hcode && cp == hcopy) {
             if (v == 0) { hstate = H_IDLE; home_tapped(cp, c); }

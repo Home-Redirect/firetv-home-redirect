@@ -294,10 +294,14 @@ final class FastHome {
                     boolean ok = RedirectService.takeHomeFromHelper();
                     out.write((ok ? "OK\n" : "NO\n").getBytes("UTF-8"));
                     out.flush();
-                } else if (line.equals("APPS")) {
-                    // The remote's APPS button: the chosen app, or the launcher (Amazon's apps
-                    // list opens inside its own home, which a launcher may bounce straight back).
-                    boolean ok = RedirectService.takeAppsFromHelper();
+                } else if (line.startsWith("KEY ")) {
+                    // One of the remote's app buttons: what the user chose for it, or NO to leave it
+                    // to Fire OS.
+                    boolean ok = false;
+                    try {
+                        int code = Integer.parseInt(line.substring(4).trim());
+                        ok = Buttons.known(code) && RedirectService.takeButtonFromHelper(code);
+                    } catch (NumberFormatException ignored) { }
                     out.write((ok ? "OK\n" : "NO\n").getBytes("UTF-8"));
                     out.flush();
                 } else if (line.equals("RELEASED")) {

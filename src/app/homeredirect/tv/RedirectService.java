@@ -297,22 +297,26 @@ public class RedirectService extends AccessibilityService
         return true;
     }
 
-    /** The remote's APPS button, from the helper: the app chosen for it, or else the launcher. */
-    static boolean takeAppsFromHelper() {
+    /**
+     * One of the remote's app buttons (Buttons), from the helper: opens what the user chose for it.
+     * False (the helper then passes it on to Fire OS) for its normal thing, or if the app is gone.
+     */
+    static boolean takeButtonFromHelper(final int code) {
         final RedirectService s = running;
         if (s == null || !s.usable) return false;
-        final String pkg = Prefs.appsButton(s);
-        if (Prefs.APPS_AMAZON.equals(pkg)) return false;   // the helper passes it on to Fire OS
-        final Intent app = pkg == null ? null : Launchers.appIntent(s, pkg);
-        if (app == null) return takeHomeFromHelper();      // none chosen, or it was removed
+        final String choice = Buttons.choice(s, code);
+        if (choice == null) return false;
+        if (Buttons.LAUNCHER.equals(choice)) return takeHomeFromHelper();
+        final Intent app = Launchers.appIntent(s, choice);
+        if (app == null) return false;
         s.main.post(new Runnable() { @Override public void run() {
             if (s.redirecting) s.finishRedirect();
             try {
                 s.startActivity(app, android.app.ActivityOptions.makeCustomAnimation(s,
                         android.R.anim.fade_in, android.R.anim.fade_out).toBundle());
-                Log.i(TAG, "opening " + pkg + " (APPS button)");
+                Log.i(TAG, "opening " + choice + " (" + Buttons.name(code) + " button)");
             } catch (Exception ex) {
-                Log.w(TAG, "could not open " + pkg, ex);
+                Log.w(TAG, "could not open " + choice, ex);
             }
         }});
         return true;
