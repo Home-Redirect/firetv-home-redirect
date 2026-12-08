@@ -49,6 +49,7 @@ If you uninstall it with the redirect still on, the Instant Home helper passes H
 - Only the Home button is redirected. Fire TV Settings (from your launcher or the remote's Settings button) works as normal.
 - **Instant Home**: catches Home before Fire TV sees it, so your launcher opens straight away with no black screen. See [Instant Home](#instant-home).
 - Holding Home still opens Fire TV's quick menu.
+- **Remap app buttons**: choose what the remote's Netflix, Prime Video, APPS and Amazon Music buttons open: what they normally do, your launcher, or any app. Needs Instant Home. Other remotes' app buttons (such as YouTube or Disney+ on the Fire TV Cube's) aren't on the list yet and work as normal.
 - A backup for when you can't use Instant Home, and for anything it doesn't catch, such as pressing Back out of an app onto Amazon's home, waking from sleep, starting up after a restart or power cut, or pressing Home in the first few seconds before the helper has started: a short black screen covers Amazon's home while your launcher opens.
   - It reacts before Amazon's home screen is drawn.
   - The app you just left doesn't flash back up, even slow-closing ones (video players, YouTube clients).
@@ -206,7 +207,7 @@ Thanks to [Glass Dock](https://github.com/leolion3/GlassDock), whose documentati
 
 Set up on this TV uses code from [Stickman](https://github.com/MohamedNofal/stickman) by Mohamed Nofal (MIT licence), by way of [Glass Pro Launcher](https://github.com/kennethlo321/glass-pro-launcher): a small VPN bridge that lets an app reach the Fire TV's own ADB. Stickman worked out how Fire OS blocks ADB connections from the TV itself, and how to get round it. Its licence is in [src/app/homeredirect/tv/adb/LICENSE-stickman.txt](src/app/homeredirect/tv/adb/LICENSE-stickman.txt).
 
-The instant Home helper is based on Stickman's `remapd` (taking the remote below Fire OS, the virtual copy of the remote, waking the TV, telling a tap from a hold, and holding Back to let go), cut down to the Home button, and uses Stickman's rules for finding the remote (`native/remote_pick.h`, unchanged). Licence: [native/LICENSE-stickman.txt](native/LICENSE-stickman.txt).
+The instant Home helper is based on Stickman's `remapd` (taking the remote below Fire OS, the virtual copy of the remote, waking the TV, telling a tap from a hold, and holding Back to let go), cut down to the Home and app buttons, and uses Stickman's rules for finding the remote (`native/remote_pick.h`, unchanged). Licence: [native/LICENSE-stickman.txt](native/LICENSE-stickman.txt).
 
 Not affiliated with or endorsed by Amazon. Fire TV is a trademark of Amazon.com, Inc.
 

@@ -32,7 +32,7 @@
  * If this process ends for any reason, the kernel gives the remote straight back to Fire OS.
  *
  * Lines to the app:   "HELLO <version>", "REMOTE <state>", "HOME", "KEY <code>", "RELEASED"
- * Lines from the app: "OK" (launcher opened), "NO" (pass Home on), "PING" (-> "PONG"), "STOP" (exit)
+ * Lines from the app: "OK" (launcher or chosen app opened), "NO" (pass the press on), "PING" (-> "PONG"), "STOP" (exit)
  */
 #define _GNU_SOURCE
 #include <dirent.h>
@@ -399,11 +399,11 @@ static void uhid_key(struct copy *c, int code, int value) {
     uhid_send(c, page);
 }
 
-static void uhid_wake(struct copy *c) {
+static void uhid_wake(int fd) {
     unsigned char r[2] = { 3, 3 };                  /* System Wake Up down... */
-    uhid_report(c->fd, r, 2);
+    uhid_report(fd, r, 2);
     r[1] = 0;                                       /* ...and up */
-    uhid_report(c->fd, r, 2);
+    uhid_report(fd, r, 2);
 }
 
 /* Reads (and ignores) what the kernel sends a uhid device: START, OPEN, CLOSE and so on. */
@@ -431,8 +431,9 @@ static int make_wake(void) {
     int fd = forced ? -1 : open("/dev/uinput", O_WRONLY | O_CLOEXEC | O_NONBLOCK);
     if (fd < 0) {
         /* No uinput (Fire TV Cube 3rd gen): a uhid device of its own. Not the remote's copy: that gets
-         * the remote's key layout, which has no WAKEUP, so Fire OS would drop it. This one has its own
-         * vendor and product, so it gets Generic.kl (key 143 WAKEUP). */
+         * the remote's key layout, which has no WAKEUP, so it only wakes the TV where any key from a
+         * remote does (not on the Cube). This one has its own vendor and product, so it gets
+         * Generic.kl (key 143 WAKEUP), a wake key whatever the remote's settings. */
         struct input_id id; memset(&id, 0, sizeof id);
         id.bustype = BUS_VIRTUAL; id.vendor = 0x1209; id.product = 0x4852; id.version = 1;
         fd = make_uhid("Home Redirect Wake", &id, "homeredirect-wake");
@@ -455,17 +456,10 @@ static int make_wake(void) {
 
 static void wake_tv(int cp) {
     if (wfd < 0) {                                  /* no wake device: try the remote's uhid copy */
-        if (cp >= 0 && cp < ncopy && copies[cp].uhid && copies[cp].fd >= 0) uhid_wake(&copies[cp]);
+        if (cp >= 0 && cp < ncopy && copies[cp].uhid && copies[cp].fd >= 0) uhid_wake(copies[cp].fd);
         return;
     }
-    if (wuhid) {
-        uhid_drain(wfd);
-        unsigned char r[2] = { 3, 3 };              /* System Wake Up down... */
-        uhid_report(wfd, r, 2);
-        r[1] = 0;                                   /* ...and up */
-        uhid_report(wfd, r, 2);
-        return;
-    }
+    if (wuhid) { uhid_drain(wfd); uhid_wake(wfd); return; }
     struct input_event ev[4]; memset(ev, 0, sizeof ev);
     ev[0].type = EV_KEY; ev[0].code = KEY_WAKEUP; ev[0].value = 1; ev[1].type = EV_SYN;
     ev[2].type = EV_KEY; ev[2].code = KEY_WAKEUP; ev[2].value = 0; ev[3].type = EV_SYN;
@@ -803,7 +797,7 @@ static int selftest(void) {
     int ok = 0, bad = 0;
     for (int k = 0; k <= n; k++) {
         int want = k < n ? codes[k] : KEY_WAKEUP;
-        if (k < n) { uhid_key(&c, want, 1); uhid_key(&c, want, 0); } else uhid_wake(&c);
+        if (k < n) { uhid_key(&c, want, 1); uhid_key(&c, want, 0); } else uhid_wake(c.fd);
         usleep(30000);
         int got = -1; struct input_event e;
         while (read(ev, &e, sizeof e) == sizeof e) if (e.type == EV_KEY && e.value == 1 && got < 0) got = e.code;
