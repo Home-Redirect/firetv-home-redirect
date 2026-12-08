@@ -129,7 +129,7 @@ Instant Home is part of the redirect, not a separate setting. Home Redirect runs
 
 **Set up on this TV** starts it for you. If you set up with a computer, select **Instant Home** under Setup in Home Redirect: it asks the same two questions as Set up on this TV, once. Only the TV's ADB can run the helper, so ADB debugging has to stay on.
 
-The helper keeps running until the TV restarts; Home Redirect then starts it again by itself, usually within a few seconds of the TV starting. Until it's running, Home works the usual way (with the black screen), so you never land on Amazon's home. Switching **Redirect Home button** off stops the helper too. If anything goes wrong with the helper, Fire TV gets the remote straight back.
+The helper keeps running until the TV restarts; Home Redirect then starts it again by itself, usually within a few seconds of the TV starting. Until it's running, Home works the usual way (with the black screen), so you never land on Amazon's home. Switching **Redirect Home button** off stops the helper too (but see [with an always-on VPN](#instant-home-with-an-always-on-vpn)). If anything goes wrong with the helper, Fire TV gets the remote straight back.
 
 If a VPN app is connected, it's disconnected for a moment each time the helper starts, and Home Redirect switches it back on.
 
@@ -148,6 +148,8 @@ If a VPN app is set as **always-on**, Fire TV won't let Home Redirect start the 
   adb shell settings delete secure always_on_vpn_app
   ```
   After each restart, Home Redirect starts instant Home, then restarts your VPN (a few seconds after your home screen appears), and switches it back on whenever it's off. **Keep VPN on** in Home Redirect turns this off (the row only shows while always-on is off). To make your VPN always-on again: `adb shell settings put secure always_on_vpn_app <its package name>`, then restart.
+
+Switching **Redirect Home button** off doesn't stop the helper while Home Redirect can't start it by itself: it pauses it instead. Home goes to Fire TV as usual, and when you switch the redirect back on, instant Home is back straight away, with nothing to start again. To stop it fully, select **Instant Home** (shown as **Paused**) and then **Stop instant Home**.
 
 ## Privacy
 

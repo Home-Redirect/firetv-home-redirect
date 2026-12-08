@@ -43,6 +43,12 @@ final class FastHome {
     private static final int PORT = 47811;              // native/homekeyd.c
     private static final String DIR = "/data/local/tmp/homeredirect";
     private static final String KEY_WORKED = "fast_home_worked";       // it started at least once
+    /**
+     * Paused: the redirect is off, but the helper was left running (passing every Home press on to
+     * Fire OS) because Home Redirect couldn't start it again by itself, as with an always-on VPN.
+     * Switching the redirect back on then brings instant Home straight back, with no setup.
+     */
+    private static final String KEY_PAUSED = "fast_home_paused";
     private static final String STARTED = "FAST_STARTED", RELEASED = "FAST_RELEASED";
     /** With an always-on VPN: start instant Home from another device (a computer, phone or server). */
     static final String COMMAND = "adb shell \"content read --uri content://app.homeredirect.tv/instant | sh\"";
@@ -87,9 +93,28 @@ final class FastHome {
 
     private static double sinceBoot() { return SystemClock.elapsedRealtime() / 1000.0; }
 
-    /** Instant Home runs whenever the redirect is on. */
+    /** Instant Home runs whenever the redirect is on (and stays connected while paused). */
     private static boolean wanted(Context c) {
-        return Prefs.enabled(c);
+        return Prefs.enabled(c) || Prefs.get(c).getBoolean(KEY_PAUSED, false);
+    }
+
+    /** The redirect is off but the helper is still running, passing Home on to Fire OS. */
+    static boolean paused(Context c) {
+        return connected && !Prefs.enabled(c) && Prefs.get(c).getBoolean(KEY_PAUSED, false);
+    }
+
+    /** The paused helper is gone (stopped, or the TV restarted): nothing is left to resume. */
+    private static void unpause(Context c, String why) {
+        if (!Prefs.get(c).getBoolean(KEY_PAUSED, false)) return;
+        Prefs.get(c).edit().putBoolean(KEY_PAUSED, false).apply();
+        Log.i(TAG, "instant Home: no longer paused (" + why + ")");
+        changed();
+    }
+
+    /** From the settings: stop a paused helper, giving the remote fully back to Fire OS. */
+    static void stopPaused(Context c) {
+        unpause(c, "stopped by the user");
+        if (!Prefs.enabled(c)) stop(c, "stopped while paused");
     }
 
     private static void changed() {
@@ -204,8 +229,22 @@ final class FastHome {
     /** Redirect Home button was switched on or off in the settings. */
     static void redirectChanged(Context c, boolean on) {
         if (!on) {
-            stop(c);
+            // Without an always-on VPN (and so on) it starts again by itself when switched back on,
+            // so stop it. Otherwise it couldn't, so keep it running and only pass Home on.
+            if (connected && !READY.equals(state(c))) {
+                Prefs.get(c).edit().putBoolean(KEY_PAUSED, true).apply();
+                Log.i(TAG, "instant Home: paused (redirect switched off; it can't start again by itself: "
+                        + state(c) + "), Home goes to Fire OS");
+                changed();
+            } else {
+                unpause(c, "redirect switched off");
+                stop(c, "redirect switched off");
+            }
             return;
+        }
+        if (Prefs.get(c).getBoolean(KEY_PAUSED, false)) {
+            Prefs.get(c).edit().putBoolean(KEY_PAUSED, false).apply();
+            Log.i(TAG, "instant Home: resumed (redirect switched on)" + (connected ? "" : ", but the helper isn't running"));
         }
         ensure(c, "redirect switched on");
         if (!READY.equals(state(c)) || !claim()) return;
@@ -237,6 +276,7 @@ final class FastHome {
             synchronized (lock) { c = app; }
             if (!wanted(c)) { idle(0); continue; }
             if (connect(c)) { idle(300); continue; }   // returns when the connection ends
+            if (!Prefs.enabled(c)) { unpause(c, "the helper isn't running"); continue; }   // paused: never start it
             String reason;
             synchronized (lock) {
                 if (starting) { idleLocked(500); continue; }
@@ -291,7 +331,8 @@ final class FastHome {
             while ((line = in.readLine()) != null) {
                 if (line.equals("HOME")) {
                     // Answer first: the helper hands the press to Fire OS if we don't, or say NO.
-                    boolean ok = RedirectService.takeHomeFromHelper();
+                    // Paused (redirect off): always NO, so Home goes to Fire OS as usual.
+                    boolean ok = Prefs.enabled(c) && RedirectService.takeHomeFromHelper();
                     out.write((ok ? "OK\n" : "NO\n").getBytes("UTF-8"));
                     out.flush();
                 } else if (line.startsWith("KEY ")) {
@@ -324,8 +365,11 @@ final class FastHome {
             remote = null;
         }
         if (released) {
+            unpause(c, "Back held for 10 seconds");
             releasedByBack(c);
-        } else if (wanted(c)) {
+        } else if (!Prefs.enabled(c)) {
+            unpause(c, "the helper stopped");
+        } else {
             synchronized (lock) {
                 if (starting) {
                     // our own start script is replacing it (after an app update): just reconnect
@@ -364,9 +408,9 @@ final class FastHome {
     }
 
     /** Stop the helper: it gives the remote back to Fire OS. */
-    private static void stop(Context c) {
+    private static void stop(Context c, String why) {
         final Socket s = socket;
-        Log.i(TAG, "instant Home: stopping the helper (redirect switched off)");
+        Log.i(TAG, "instant Home: stopping the helper (" + why + ")");
         new Thread(new Runnable() { @Override public void run() {
             try {
                 if (s != null) {

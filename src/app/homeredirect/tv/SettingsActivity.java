@@ -209,7 +209,8 @@ public class SettingsActivity extends Activity {
         }
         // Instant Home (part of the redirect). Normally it runs by itself and needs no row. With an
         // always-on VPN it only runs if started another way: then it's a row here (On, or Set up
-        // while it isn't running, with the choices behind it; greyed Off while the redirect is off).
+        // while it isn't running, with the choices behind it). While the redirect is off: Paused if
+        // the helper was left running (FastHome.redirectChanged), otherwise greyed Off.
         boolean computerDone = a11y && bg && repair && logs && kept;
         final String instant = computerDone && on ? FastHome.state(this) : FastHome.READY;
         final boolean vpnBlocked = FastHome.VPN_BLOCKED.equals(instant);
@@ -235,6 +236,20 @@ public class SettingsActivity extends Activity {
             boolean running = FastHome.running();
             row("instant", "Instant Home", running ? "On" : "Set up", !running, new Runnable() { public void run() {
                 alwaysOnChoices();
+            }});
+        } else if (!on && FastHome.paused(this)) {
+            row("instant", "Instant Home", "Paused", false, new Runnable() { public void run() {
+                TvSetup.dialog(SettingsActivity.this, "Instant Home",
+                        "Redirect Home button is off, so Home goes to Fire TV as usual.\n\n"
+                                + "Instant Home is still running in the background, because Home Redirect can't "
+                                + "start it again by itself on this TV (for example with an always-on VPN). "
+                                + "That way it's back straight away when you switch the redirect on.\n\n"
+                                + "Stop it to give the remote fully back to Fire TV. You'll then need to start "
+                                + "instant Home again after switching the redirect on, as after a restart.",
+                        "Stop instant Home", new Runnable() { public void run() {
+                            FastHome.stopPaused(SettingsActivity.this);
+                            build();
+                        }});
             }});
         } else if (!on && computerDone && TvSetup.alwaysOnVpn(this) != null) {
             // Stays in its place, greyed out, while the redirect is off, so the list doesn't jump.
