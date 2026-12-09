@@ -341,6 +341,45 @@ public class SettingsActivity extends Activity {
         doneRow();
     }
 
+    /**
+     * The list goes round: Down on Done goes to the first row, Up on the first row goes to Done.
+     * Only on a fresh press, so holding Down stops at Done instead of spinning round.
+     */
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent e) {
+        int code = e.getKeyCode();
+        if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0
+                && (code == KeyEvent.KEYCODE_DPAD_DOWN || code == KeyEvent.KEYCODE_DPAD_UP)) {
+            View now = getCurrentFocus();
+            View first = firstFocusable(list), done = firstFocusable(doneBar);
+            if (now != null && first != null && done != null) {
+                if (code == KeyEvent.KEYCODE_DPAD_DOWN && now == done) {
+                    scroll.scrollTo(0, 0);
+                    first.requestFocus();
+                    return true;
+                }
+                if (code == KeyEvent.KEYCODE_DPAD_UP && now == first) {
+                    done.requestFocus();
+                    return true;
+                }
+            }
+        }
+        return super.dispatchKeyEvent(e);
+    }
+
+    private static View firstFocusable(View v) {
+        if (v == null || v.getVisibility() != View.VISIBLE) return null;
+        if (v.isFocusable() && v.isEnabled()) return v;
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                View f = firstFocusable(g.getChildAt(i));
+                if (f != null) return f;
+            }
+        }
+        return null;
+    }
+
     /** Done sits below the list, always on screen. On a page it goes back to the main list. */
     private void doneRow() {
         doneBar.removeAllViews();
@@ -477,7 +516,7 @@ public class SettingsActivity extends Activity {
         int checked = 0;
         for (int i = 0; i < names.length; i++) {
             String p = apps.get(i);
-            names[i] = p == null ? "Default (what's printed on the button)"
+            names[i] = p == null ? "Default (" + Buttons.normalMeaning(code) + ")"
                     : Buttons.LAUNCHER.equals(p) ? Launchers.label(this, launcherPkg) + " (your launcher)"
                     : Launchers.label(this, p).toString();
             if (p == null ? current == null : p.equals(current)) checked = i;

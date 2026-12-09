@@ -370,7 +370,7 @@ public class RedirectService extends AccessibilityService
             try {
                 s.startActivity(app, android.app.ActivityOptions.makeCustomAnimation(s,
                         android.R.anim.fade_in, android.R.anim.fade_out).toBundle());
-                Log.i(TAG, "opening " + choice + " (preset app " + Buttons.name(code).toLowerCase(java.util.Locale.US) + ")");
+                Log.i(TAG, "opening " + choice + " (" + Buttons.name(code) + " button)");
             } catch (Exception ex) {
                 Log.w(TAG, "could not open " + choice, ex);
             }

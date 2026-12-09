@@ -20,7 +20,7 @@
  *     "homekeyd selftest" checks that every usage comes back as its key code (on a device of its own,
  *     held so that nothing reaches Fire OS).
  *  3. Home let go within HOLD_MS: tell the app ("HOME" over TCP 127.0.0.1:PORT), which opens the launcher.
- *     The same for the remote's four preset app buttons (app_button; 1 to 4, whatever is printed on them), as
+ *     The same for the remote's four preset app buttons and Live TV (app_button; 1 to 4, whatever is printed on them), as
  *     "KEY <code>": the app opens what the user chose for it, or says "NO" to leave it to Fire OS.
  *     Fire OS never sees that press, so its home screen never starts. If the app isn't connected, says
  *     "NO", or doesn't answer within ANSWER_MS, the press goes on to Fire OS after all, and the app's
@@ -75,6 +75,7 @@
 #define KEY_AMZ_PRIME 0x2e9
 #define KEY_AMZ_APPS 0x2ea
 #define KEY_AMZ_MUSIC 0x2eb
+#define KEY_LIVE_TV KEY_PROGRAM                     /* the TV symbol above them; Fire OS: LIVE_TV */
 #define VIRT_PHYS "homeredirect/virtual"     /* our own virtual devices: never taken for the remote */
 #define OTHER_VIRT_PHYS "remapd/virtual"     /* Stickman's */
 #define HOLD_MS 600                          /* Stickman's hold time: shorter is a tap, longer reaches Fire OS */
@@ -674,11 +675,13 @@ static void try_grab(void) {
 
 /* ---- Home ---- */
 static int app_button(int code) {
-    return code == KEY_AMZ_NETFLIX || code == KEY_AMZ_PRIME || code == KEY_AMZ_APPS || code == KEY_AMZ_MUSIC;
+    return code == KEY_AMZ_NETFLIX || code == KEY_AMZ_PRIME || code == KEY_AMZ_APPS || code == KEY_AMZ_MUSIC
+            || code == KEY_LIVE_TV;
 }
 static const char *key_name(int code) {
     return code == KEY_AMZ_PRIME ? "App button 1" : code == KEY_AMZ_NETFLIX ? "App button 2"
-            : code == KEY_AMZ_APPS ? "App button 3" : code == KEY_AMZ_MUSIC ? "App button 4" : "Home";
+            : code == KEY_AMZ_APPS ? "App button 3" : code == KEY_AMZ_MUSIC ? "App button 4"
+            : code == KEY_LIVE_TV ? "Live TV" : "Home";
 }
 
 static void home_tapped(int cp, int code) {

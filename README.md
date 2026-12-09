@@ -49,7 +49,9 @@ If you uninstall it with the redirect still on, the Instant Home helper passes H
 - Only the Home button is redirected. Fire TV Settings (from your launcher or the remote's Settings button) works as normal.
 - **Instant Home**: catches Home before Fire TV sees it, so your launcher opens straight away with no black screen. See [Instant Home](#instant-home).
 - Holding Home still opens Fire TV's quick menu.
-- **Remap app buttons**: choose what the remote's Netflix, Prime Video, APPS and Amazon Music buttons open: what they normally do, your launcher, or any app. Needs Instant Home. Other remotes' app buttons (such as YouTube or Disney+ on the Fire TV Cube's) aren't on the list yet and work as normal.
+- **Preset app buttons**: choose what the remote's **Live TV** button and four preset app buttons (Button 1 to 4) open: what's printed on the button, your launcher, or any app. Needs Instant Home. The numbers are positions, not apps: on the Fire TV Stick 4K Max remote they're Prime Video, Netflix, APPS and Amazon Music, and other remotes (such as the Fire TV Cube's) print different apps in the same four places.
+
+  **Why only these buttons?** Home Redirect only handles buttons that Fire OS keeps from other apps. Fire OS deals with Home, Live TV and the preset app buttons itself, before any app sees them, so a launcher's own button remapper (such as Monet's) can't change them: pressing the button to remap it just opens its app. Those remappers are made for every Android TV box, so they don't say which buttons Fire TV holds back. For every other button, use your launcher's remapper.
 - A backup for when you can't use Instant Home, and for anything it doesn't catch, such as pressing Back out of an app onto Amazon's home, waking from sleep, starting up after a restart or power cut, or pressing Home in the first few seconds before the helper has started: a short black screen covers Amazon's home while your launcher opens.
   - It reacts before Amazon's home screen is drawn.
   - The app you just left doesn't flash back up, even slow-closing ones (video players, YouTube clients).

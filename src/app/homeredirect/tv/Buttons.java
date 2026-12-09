@@ -22,23 +22,38 @@ final class Buttons {
     static final int TOP_RIGHT = 0x2e8;                 // Netflix
     static final int APPS = 0x2ea;                      // bottom left: APPS on the 4K Max remote
     static final int BOTTOM_RIGHT = 0x2eb;
+    // Live TV (the TV symbol, above them on the remote): Fire OS takes it before any app sees it
+    // and opens its TV guide, so launchers' own remappers can't change it either.
+    static final int LIVE_TV = 362;                     // KEY_PROGRAM
 
-    /** In order, 1 to 4. */
-    static final int[] ALL = { TOP_LEFT, TOP_RIGHT, APPS, BOTTOM_RIGHT };
+    /** The four app buttons, 1 to 4. */
+    private static final int[] APP = { TOP_LEFT, TOP_RIGHT, APPS, BOTTOM_RIGHT };
+
+    /** As on the remote, top to bottom: Live TV, then buttons 1 to 4. */
+    static final int[] ALL = { LIVE_TV, TOP_LEFT, TOP_RIGHT, APPS, BOTTOM_RIGHT };
+
+    /** number() for Live TV (ButtonsDiagram lights up its round button). */
+    static final int LIVE = 5;
 
     /** A choice meaning the launcher (any other value is an app's package; none = its normal thing). */
     static final String LAUNCHER = "@launcher";
 
     private static final String OLD_APPS = "apps_button";   // a test build's single APPS setting
 
-    /** 1 to 4, or 0 if it isn't one of them. */
+    /** 1 to 4 for the app buttons, LIVE for Live TV, or 0 if it isn't one of them. */
     static int number(int code) {
-        for (int i = 0; i < ALL.length; i++) if (ALL[i] == code) return i + 1;
+        if (code == LIVE_TV) return LIVE;
+        for (int i = 0; i < APP.length; i++) if (APP[i] == code) return i + 1;
         return 0;
     }
 
     static String name(int code) {
-        return "Button " + number(code);
+        return code == LIVE_TV ? "Live TV" : "Button " + number(code);
+    }
+
+    /** What the button does by default, for the picker. */
+    static String normalMeaning(int code) {
+        return code == LIVE_TV ? "Amazon's Live TV guide" : "what's printed on the button";
     }
 
     /** What a button without a choice shows: it does what's printed on it (the default). */
