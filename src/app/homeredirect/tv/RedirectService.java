@@ -401,12 +401,34 @@ public class RedirectService extends AccessibilityService
         final String choice = Buttons.choice(s, code);
         if (choice == null) return false;
         if (Buttons.LAUNCHER.equals(choice)) return takeHomeFromHelper();
-        final Intent app = Launchers.appIntent(s, choice);
+        // The screensaver (see below): Ambient, or else Android's "start it now" screen (SystemUI's
+        // Somnambulator), which any app may open, with no animation.
+        final boolean dream = Buttons.SCREENSAVER.equals(choice);
+        final Intent app = dream
+                ? new Intent(Intent.ACTION_MAIN).setClassName("com.android.systemui", "com.android.systemui.Somnambulator")
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                : Launchers.appIntent(s, choice);
         if (app == null) return false;
         s.main.post(new Runnable() { @Override public void run() {
             if (s.redirecting) s.finishRedirect();
             try {
-                s.startActivity(app, android.app.ActivityOptions.makeCustomAnimation(s,
+                if (dream) {
+                    // Amazon's Ambient opened directly: it starts itself as the screensaver at once,
+                    // with no flash (the "start now" screen flashes first). That screen only if Ambient
+                    // isn't there or won't open. Other screensavers come with launchers, which have
+                    // their own settings for them.
+                    try {
+                        s.startActivity(new Intent().setClassName("com.amazon.tv.ftvambient",
+                                "com.amazon.tv.ftvambient.MainActivity")
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION));
+                        Log.i(TAG, "opening Ambient directly (" + Buttons.name(code) + " button)");
+                        return;
+                    } catch (Exception ex) {
+                        Log.w(TAG, "could not open Ambient directly: " + ex);
+                    }
+                    s.startActivity(app);
+                }
+                else s.startActivity(app, android.app.ActivityOptions.makeCustomAnimation(s,
                         android.R.anim.fade_in, android.R.anim.fade_out).toBundle());
                 Log.i(TAG, "opening " + choice + " (" + Buttons.name(code) + " button)");
             } catch (Exception ex) {

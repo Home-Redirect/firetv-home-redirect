@@ -308,6 +308,8 @@ final class FastHome {
         try { lock.wait(ms); } catch (InterruptedException ignored) { }
     }
 
+    private static boolean updateAsked;
+
     /** Talks to the helper until the connection ends. False if it isn't running. */
     private static boolean connect(Context c) {
         Socket s = new Socket();
@@ -327,6 +329,15 @@ final class FastHome {
             s.setTcpNoDelay(true);
             BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream(), "UTF-8"));
             OutputStream out = s.getOutputStream();
+            // With an always-on VPN we can't start a new helper after an update ourselves: once per
+            // process (so once after each update), ask the running one to swap itself for ours. It
+            // does nothing if it's already the same. Helpers before 2.1.1 ignore this.
+            if (!updateAsked && Prefs.enabled(c) && TvSetup.alwaysOnVpn(c) != null) {
+                updateAsked = true;
+                out.write("UPDATE\n".getBytes("UTF-8"));
+                out.flush();
+                Log.i(TAG, "instant Home: asked the helper to update itself if needed");
+            }
             String line;
             while ((line = in.readLine()) != null) {
                 if (line.equals("HOME")) {

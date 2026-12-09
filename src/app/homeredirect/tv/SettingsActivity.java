@@ -455,13 +455,15 @@ public class SettingsActivity extends Activity {
     private String buttonValue(int code, String launcher) {
         String choice = buttonChoice(code);
         return choice == null ? Buttons.NORMAL
-                : Buttons.LAUNCHER.equals(choice) ? launcher : Launchers.label(this, choice).toString();
+                : Buttons.LAUNCHER.equals(choice) ? launcher
+                : Buttons.SCREENSAVER.equals(choice) ? Buttons.SCREENSAVER_NAME
+                : Launchers.label(this, choice).toString();
     }
 
     /** What a remote button is set to open, or null for its normal thing (also when the app has gone). */
     private String buttonChoice(int code) {
         String choice = Buttons.choice(this, code);
-        if (choice == null || Buttons.LAUNCHER.equals(choice)) return choice;
+        if (choice == null || Buttons.LAUNCHER.equals(choice) || Buttons.SCREENSAVER.equals(choice)) return choice;
         return Launchers.appIntent(this, choice) == null ? null : choice;
     }
 
@@ -512,12 +514,14 @@ public class SettingsActivity extends Activity {
         apps.remove(launcherPkg);
         apps.add(0, null);                              // null: its normal thing
         apps.add(1, Buttons.LAUNCHER);
+        apps.add(2, Buttons.SCREENSAVER);
         String[] names = new String[apps.size()];
         int checked = 0;
         for (int i = 0; i < names.length; i++) {
             String p = apps.get(i);
             names[i] = p == null ? "Default (" + Buttons.normalMeaning(code) + ")"
                     : Buttons.LAUNCHER.equals(p) ? Launchers.label(this, launcherPkg) + " (your launcher)"
+                    : Buttons.SCREENSAVER.equals(p) ? Buttons.SCREENSAVER_NAME
                     : Launchers.label(this, p).toString();
             if (p == null ? current == null : p.equals(current)) checked = i;
         }

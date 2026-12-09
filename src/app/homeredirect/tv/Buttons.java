@@ -38,6 +38,10 @@ final class Buttons {
     /** A choice meaning the launcher (any other value is an app's package; none = its normal thing). */
     static final String LAUNCHER = "@launcher";
 
+    /** A choice meaning the TV's screensaver, started at once (Android's "start now" screen). */
+    static final String SCREENSAVER = "@screensaver";
+    static final String SCREENSAVER_NAME = "Screensaver";
+
     private static final String OLD_APPS = "apps_button";   // a test build's single APPS setting
 
     /** 1 to 4 for the app buttons, LIVE for Live TV, or 0 if it isn't one of them. */

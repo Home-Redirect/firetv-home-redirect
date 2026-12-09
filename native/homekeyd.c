@@ -32,7 +32,8 @@
  * If this process ends for any reason, the kernel gives the remote straight back to Fire OS.
  *
  * Lines to the app:   "HELLO <version>", "REMOTE <state>", "HOME", "KEY <code>", "RELEASED"
- * Lines from the app: "OK" (launcher or chosen app opened), "NO" (pass the press on), "PING" (-> "PONG"), "STOP" (exit)
+ * Lines from the app: "OK" (launcher or chosen app opened), "NO" (pass the press on), "PING" (-> "PONG"), "STOP" (exit),
+ *                     "UPDATE" (swap in the app's helper if it changed: update_self)
  */
 #define _GNU_SOURCE
 #include <dirent.h>
@@ -44,6 +45,7 @@
 #include <netinet/in.h>
 #include <poll.h>
 #include <signal.h>
+#include <sys/wait.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -57,7 +59,7 @@
 #include <unistd.h>
 #include "remote_pick.h"
 
-#define VERSION "2"
+#define VERSION "3"
 #define TAG "HomeRedirect"
 #define DIR_PATH "/data/local/tmp/homeredirect/"
 #define PID_PATH DIR_PATH "homekeyd.pid"
@@ -673,6 +675,24 @@ static void try_grab(void) {
     else if (r->busy) set_state("busy %s: %s", r->name, strerror(EBUSY));
 }
 
+/* ---- Updates ----
+ * Home Redirect was updated but can't start the new helper itself (an always-on VPN keeps it from
+ * reaching ADB): it says "UPDATE", and the helper, which runs as shell, runs the same start command a
+ * computer would. That copies the app's helper over this one if it changed, stops this one and starts
+ * the new one; if nothing changed it does nothing. The command runs in its own session with none of
+ * our files open, so it outlives this process and doesn't keep the remote held after we're gone. */
+static void update_self(void) {
+    pid_t pid = fork();
+    if (pid < 0) return;
+    if (pid > 0) { waitpid(pid, NULL, 0); return; }        /* the middle child exits at once */
+    if (fork() != 0) _exit(0);                              /* the grandchild is adopted by init */
+    setsid();
+    for (int fd = 0; fd < 1024; fd++) close(fd);
+    open("/dev/null", O_RDWR); dup(0); dup(0);
+    execl("/system/bin/sh", "sh", "-c", "content read --uri content://app.homeredirect.tv/instant | sh", (char *)NULL);
+    _exit(1);
+}
+
 /* ---- Home ---- */
 static int app_button(int code) {
     return code == KEY_AMZ_NETFLIX || code == KEY_AMZ_PRIME || code == KEY_AMZ_APPS || code == KEY_AMZ_MUSIC
@@ -910,6 +930,7 @@ int main(int argc, char **argv) {
                 if (!strcmp(line, "OK") || !strcmp(line, "NO")) app_answered(line);
                 else if (!strcmp(line, "PING")) send(cfd[i], "PONG\n", 5, MSG_DONTWAIT | MSG_NOSIGNAL);
                 else if (!strcmp(line, "STOP")) { alog("switched off by the app"); quit = 1; }
+                else if (!strcmp(line, "UPDATE")) update_self();
             }
         }
         /* backwards, as losing a remote moves the last one into its place */
