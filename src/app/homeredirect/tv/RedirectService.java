@@ -202,6 +202,38 @@ public class RedirectService extends AccessibilityService
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent e) {
+        // An error here would take the process down, and Fire OS doesn't start a service that died
+        // again until the app is opened by hand: Home would quietly stop working.
+        try {
+            handleEvent(e);
+        } catch (Throwable ex) {
+            Log.e(TAG, "error handling a window change", ex);
+        }
+    }
+
+    /**
+     * Amazon's home coming back by itself again and again (something opening it on purpose): four
+     * times in ten seconds without a Home press, and it's left alone for a minute instead of
+     * fighting it. A Home press (seen in the system log) always counts and resets this.
+     */
+    private boolean tugOfWar() {
+        long now = SystemClock.uptimeMillis();
+        if (now < restUntil) return true;
+        if (now - bouncedAt > 10000) bounces = 0;
+        bouncedAt = now;
+        if (++bounces > 3) {
+            bounces = 0;
+            restUntil = now + 60000;
+            Log.i(TAG, "built-in home keeps coming back: leaving it for a minute");
+            return true;
+        }
+        return false;
+    }
+
+    private int bounces;
+    private long bouncedAt, restUntil;
+
+    private void handleEvent(AccessibilityEvent e) {
         if (e == null || !usable) return;
         // The service only subscribes to window state and window list changes.
         if (e.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
@@ -220,7 +252,10 @@ public class RedirectService extends AccessibilityService
                 lastStockActivity = cls;
                 if (SystemClock.uptimeMillis() < appHandoffUntil) return;   // opened by an app
                 // The built-in home screen itself is now in front.
-                if (!redirecting) beginRedirect("built-in home appeared");
+                if (!redirecting) {
+                    if (tugOfWar()) return;
+                    beginRedirect("built-in home appeared");
+                }
                 main.removeCallbacks(fallbackOpen);
                 if (logRunning) {
                     openTarget("built-in home settled");
@@ -241,6 +276,7 @@ public class RedirectService extends AccessibilityService
             String top = topAppPackage();
             Set<String> homes = top == null ? null : stockHomes.get(top);
             if (homes != null && homes.contains(lastStockActivity)) {
+                if (tugOfWar()) return;
                 beginRedirect("back on built-in home");
                 main.removeCallbacks(fallbackOpen);
                 main.postDelayed(fallbackOpen, SETTLE_NO_LOG);
@@ -311,6 +347,8 @@ public class RedirectService extends AccessibilityService
             why = "built-in home opened by " + opener;
         }
         appHandoffUntil = 0;
+        bounces = 0;                                            // a real Home press: always answered
+        restUntil = 0;
         boolean afterWake = SystemClock.uptimeMillis() < wakeHomeUntil;
         beginRedirect(afterWake ? why + ", just after Home woke the TV" : why);
         main.removeCallbacks(fallbackOpen);
@@ -697,6 +735,15 @@ public class RedirectService extends AccessibilityService
 
     @Override
     protected boolean onKeyEvent(KeyEvent e) {
+        try {
+            return handleKey(e);
+        } catch (Throwable ex) {
+            Log.e(TAG, "error handling a key", ex);
+            return false;                                       // the key goes on as normal
+        }
+    }
+
+    private boolean handleKey(KeyEvent e) {
         if (noticeShown && !coverShown) {
             switch (e.getKeyCode()) {
                 case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
