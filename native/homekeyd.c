@@ -31,6 +31,10 @@
  *     until the user switches it on again.
  * If this process ends for any reason, the kernel gives the remote straight back to Fire OS.
  *
+ * Started as "homekeyd <app uid> <app's APK>". Only the app may talk to it: every connection's uid is looked
+ * up (peer_uid) and any other app is turned away, since UPDATE runs a script as shell. It exits when the app
+ * has been uninstalled (watch_app). (GitHub issue #7)
+ *
  * Lines to the app:   "HELLO <version>", "REMOTE <state>", "HOME", "KEY <code>", "RELEASED"
  * Lines from the app: "OK" (launcher or chosen app opened), "NO" (pass the press on), "PING" (-> "PONG"), "STOP" (exit),
  *                     "UPDATE" (swap in the app's helper if it changed: update_self)
@@ -59,13 +63,15 @@
 #include <unistd.h>
 #include "remote_pick.h"
 
-#define VERSION "3"
+#define VERSION "4"
 #define TAG "HomeRedirect"
 #define DIR_PATH "/data/local/tmp/homeredirect/"
 #define PID_PATH DIR_PATH "homekeyd.pid"
 #define RELEASED_PATH DIR_PATH "released"
 #define FORCE_UHID_PATH DIR_PATH "use-uhid"
 #define FORCE_NOCOPY_PATH DIR_PATH "no-copy"   /* for testing: act as if no copy can be made at all */
+#define UID_PATH DIR_PATH "uid"              /* the app uid this helper answers to, for the start script */
+#define APP_PKG "app.homeredirect.tv"
 #define STATE_PATH DIR_PATH "state"          /* the remote's state: ok, notfound, nocopy, busy (see try_grab) */
 #define PORT 47811
 #define REMOTE_NAME "Amazon Fire TV Remote"
@@ -114,6 +120,10 @@ static int ncopy;
 static int rescan_now = 1;
 static long long next_rescan;
 static volatile sig_atomic_t quit;
+
+static int app_uid = -1;                     /* only this uid may talk to us */
+static int can_check;                        /* this TV lets us see who is connecting */
+static char app_apk[512];                    /* the app's APK; gone = updated or uninstalled. "" = not watched */
 
 static int cfd[MAXCLIENT] = { -1, -1, -1, -1 };
 static char cbuf[MAXCLIENT][64];
@@ -205,9 +215,64 @@ static int listen_app(void) {
     return fd;
 }
 
+/* The uid at the other end of a connection to PORT, from the kernel's own tables (SO_PEERCRED only works
+ * for Unix sockets, which Android doesn't let an app open to a shell process). Java's sockets are IPv6 ones
+ * holding an IPv4 address, so they are in tcp6. The whole address has to match, not just the port. -1 = not
+ * found (including a connection already closed at the other end). */
+static int peer_uid(const struct sockaddr_in *peer) {
+    static const char *const tables[2] = { "/proc/net/tcp6", "/proc/net/tcp" };
+    int uid = -1;
+    for (int t = 0; t < 2 && uid < 0; t++) {
+        FILE *f = fopen(tables[t], "re");
+        if (!f) continue;
+        char line[400];
+        while (uid < 0 && fgets(line, sizeof line, f)) {
+            char la[40], ra[40]; unsigned lp, rp, st, u;
+            if (sscanf(line, " %*d: %39[0-9A-Fa-f]:%x %39[0-9A-Fa-f]:%x %x %*s %*s %*s %u",
+                    la, &lp, ra, &rp, &st, &u) != 6) continue;
+            if (st != 1 || lp != ntohs(peer->sin_port) || rp != PORT) continue;      /* 1: established */
+            size_t ll = strlen(la), rl = strlen(ra);
+            if (ll < 8 || rl < 8) continue;
+            if (strtoul(la + ll - 8, NULL, 16) != peer->sin_addr.s_addr) continue;
+            if (strtoul(ra + rl - 8, NULL, 16) != htonl(INADDR_LOOPBACK)) continue;
+            uid = (int)u;
+        }
+        fclose(f);
+    }
+    return uid;
+}
+
+/* Does peer_uid work on this TV? Connect to ourselves and see. */
+static int check_works(void) {
+    int c = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0), ok = 0;
+    if (c < 0) return 0;
+    struct sockaddr_in a; memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET; a.sin_port = htons(PORT); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (connect(c, (struct sockaddr *)&a, sizeof a) == 0) {
+        struct sockaddr_in me; socklen_t n = sizeof me;
+        if (getsockname(c, (struct sockaddr *)&me, &n) == 0) ok = peer_uid(&me) == (int)getuid();
+    }
+    close(c);                                       /* accept_app turns it away */
+    return ok;
+}
+
 static void accept_app(void) {
-    int fd = accept4(lfd, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK);
+    struct sockaddr_in peer; memset(&peer, 0, sizeof peer);
+    socklen_t plen = sizeof peer;
+    int fd = accept4(lfd, (struct sockaddr *)&peer, &plen, SOCK_CLOEXEC | SOCK_NONBLOCK);
     if (fd < 0) return;
+    if (can_check) {
+        int uid = peer_uid(&peer);
+        if (uid != app_uid) {
+            close(fd);
+            static long long said;                  /* at most one line a minute, whoever keeps trying */
+            if (uid >= 0 && uid != (int)getuid() && (!said || now_ms() - said > 60000)) {
+                said = now_ms();
+                alog("turned away a connection from uid %d (not Home Redirect)", uid);
+            }
+            return;
+        }
+    }
     int slot = -1;
     for (int i = 0; i < MAXCLIENT; i++) if (cfd[i] < 0) { slot = i; break; }
     if (slot < 0) { close(fd); return; }
@@ -693,6 +758,67 @@ static void update_self(void) {
     _exit(1);
 }
 
+/* ---- Is the app still installed? ----
+ * Its APK moves with every update, so when it's no longer where it was, ask the package manager (in a child:
+ * the remote can't wait). Same uid: updated, so watch the new APK. Gone, or installed afresh with another
+ * uid: this helper has no app any more, so exit. Asked twice, in case the answer came mid-update. */
+static pid_t ask_pid;
+static int ask_fd = -1, ask_len, gone_seen;
+static char ask_buf[1024];
+static long long next_app_check;
+
+static void app_answer(void) {
+    ask_buf[ask_len] = 0;
+    if (!strstr(ask_buf, "asked-ok")) return;       /* the question itself failed: ask again later */
+    char *save = NULL;
+    for (char *l = strtok_r(ask_buf, "\n", &save); l; l = strtok_r(NULL, "\n", &save)) {
+        /* package:/data/app/.../base.apk=app.homeredirect.tv uid:10123 */
+        char *eq = strstr(l, "=" APP_PKG " uid:");
+        if (strncmp(l, "package:", 8) || !eq) continue;
+        if (atoi(eq + strlen("=" APP_PKG " uid:")) != app_uid) break;
+        *eq = 0;
+        snprintf(app_apk, sizeof app_apk, "%s", l + 8);
+        gone_seen = 0;
+        alog("Home Redirect was updated");
+        return;
+    }
+    if (++gone_seen < 2) return;
+    alog("Home Redirect was uninstalled: stopping");
+    quit = 1;
+}
+
+static void watch_app(void) {
+    if (ask_fd >= 0) {
+        ssize_t n = 0;
+        while (ask_len < (int)sizeof ask_buf - 1
+                && (n = read(ask_fd, ask_buf + ask_len, sizeof ask_buf - 1 - ask_len)) > 0) ask_len += n;
+        if (n < 0 && (errno == EAGAIN || errno == EINTR) && now_ms() < next_app_check + 20000) return;
+        close(ask_fd); ask_fd = -1;
+        if (n < 0) kill(ask_pid, SIGKILL);
+        waitpid(ask_pid, NULL, 0);
+        next_app_check = now_ms() + 3000;
+        if (n >= 0) app_answer();
+        return;
+    }
+    if (!app_apk[0] || now_ms() < next_app_check) return;
+    next_app_check = now_ms() + 3000;
+    if (access(app_apk, F_OK) == 0) { gone_seen = 0; return; }
+    int p[2];
+    if (pipe2(p, O_CLOEXEC) < 0) return;
+    ask_pid = fork();
+    if (ask_pid < 0) { close(p[0]); close(p[1]); return; }
+    if (ask_pid == 0) {                             /* none of our files: they would hold the remote */
+        dup2(p[1], 1);
+        for (int fd = 0; fd < 1024; fd++) if (fd != 1) close(fd);
+        open("/dev/null", O_RDWR); dup2(0, 2);
+        execl("/system/bin/sh", "sh", "-c", "pm list packages -U -f " APP_PKG " && echo asked-ok", (char *)NULL);
+        _exit(1);
+    }
+    close(p[1]);
+    ask_fd = p[0]; ask_len = 0;
+    fcntl(ask_fd, F_SETFL, O_NONBLOCK);
+}
+
 /* ---- Home ---- */
 static int app_button(int code) {
     return code == KEY_AMZ_NETFLIX || code == KEY_AMZ_PRIME || code == KEY_AMZ_APPS || code == KEY_AMZ_MUSIC
@@ -862,6 +988,7 @@ static void finish(void) {
     for (int i = 0; i < nrem; i++) if (rem[i].grabbed) ioctl(rem[i].fd, EVIOCGRAB, 0);
     unlink(PID_PATH);
     unlink(STATE_PATH);
+    unlink(UID_PATH);
 }
 
 int main(int argc, char **argv) {
@@ -869,12 +996,19 @@ int main(int argc, char **argv) {
     signal(SIGPIPE, SIG_IGN); signal(SIGHUP, SIG_IGN);
     signal(SIGTERM, on_term); signal(SIGINT, on_term);
     double up = uptime_s();
+    if (argc > 1) app_uid = atoi(argv[1]);
+    if (app_uid < 10000) { alog("not started: no app uid given"); return 1; }
+    if (argc > 2 && access(argv[2], F_OK) == 0) snprintf(app_apk, sizeof app_apk, "%s", argv[2]);
     lfd = listen_app();                             /* the port is also the lock: one helper at a time */
     if (lfd < 0) { alog("already running (port %d in use)", PORT); return 0; }
     unlink(RELEASED_PATH);
     FILE *pf = fopen(PID_PATH, "w");
     if (pf) { fprintf(pf, "%d\n", getpid()); fclose(pf); }
+    pf = fopen(UID_PATH, "w");
+    if (pf) { fprintf(pf, "%d\n", app_uid); fclose(pf); }
     alog("starting, pid %d, %.1f s after boot", getpid(), up);
+    can_check = check_works();
+    if (!can_check) alog("this TV doesn't say who is connecting: updates through the app are off");
     wfd = make_wake();
     ino = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
     if (ino >= 0 && inotify_add_watch(ino, "/dev/input", IN_CREATE | IN_ATTRIB) < 0) { close(ino); ino = -1; }
@@ -930,7 +1064,7 @@ int main(int argc, char **argv) {
                 if (!strcmp(line, "OK") || !strcmp(line, "NO")) app_answered(line);
                 else if (!strcmp(line, "PING")) send(cfd[i], "PONG\n", 5, MSG_DONTWAIT | MSG_NOSIGNAL);
                 else if (!strcmp(line, "STOP")) { alog("switched off by the app"); quit = 1; }
-                else if (!strcmp(line, "UPDATE")) update_self();
+                else if (!strcmp(line, "UPDATE") && can_check) update_self();   /* runs a script: only for the app itself */
             }
         }
         /* backwards, as losing a remote moves the last one into its place */
@@ -944,6 +1078,7 @@ int main(int argc, char **argv) {
             for (int i = 0; i < n / (ssize_t)sizeof evs[0]; i++) handle(&rem[k], &evs[i]);
         }
         home_tick();
+        watch_app();
         for (int i = 0; i < ncopy; i++) {
             struct copy *c = &copies[i];
             if (!c->uhid || c->fd < 0) continue;

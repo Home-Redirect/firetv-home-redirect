@@ -216,14 +216,19 @@ final class FastHome {
     }
 
     /**
-     * After an app update: run the start script even if a helper is running, so an older one is
-     * replaced (the script only restarts it when the program has changed).
+     * After an app update. A running helper swaps itself for the new one when asked (see connect),
+     * without our own connection, which would drop the user's VPN for a moment. One from before
+     * 2.1.1 can't, so it's replaced with the start script; and if none is running, the watcher starts it.
      */
     static void refresh(Context c) {
+        replaceOld = true;
         ensure(c, "app updated");
-        if (!wanted(c) || !READY.equals(state(c))) return;
-        if (!claim()) return;
-        start(c.getApplicationContext(), false, "app updated", null);
+        int v = helperVersion;                          // already connected to an old one
+        if (connected && v > 0 && v < SWAPS_ITSELF && Prefs.enabled(c) && READY.equals(state(c)) && claim()) {
+            updateAsked = true;
+            replaceOld = false;
+            start(c.getApplicationContext(), false, "app updated", null);
+        }
     }
 
     /** Redirect Home button was switched on or off in the settings. */
@@ -280,6 +285,7 @@ final class FastHome {
             String reason;
             synchronized (lock) {
                 if (starting) { idleLocked(500); continue; }
+                if (SystemClock.elapsedRealtime() < swappingUntil) { idleLocked(300); continue; }
                 long wait = nextTry - SystemClock.elapsedRealtime();
                 if (wait > 0) { idleLocked(wait); continue; }
                 if (retries > RETRY.length) { idleLocked(0); continue; }   // gave up until the next ensure()
@@ -308,7 +314,32 @@ final class FastHome {
         try { lock.wait(ms); } catch (InterruptedException ignored) { }
     }
 
-    private static boolean updateAsked;
+    private static boolean updateAsked, turnedAway;
+    private static volatile int helperVersion;          // what the connected helper said it is; 0 = not yet
+    private static volatile boolean replaceOld;         // the app was just updated
+    private static volatile long swappingUntil;         // the helper is swapping itself for a new one
+    private static final int SWAPS_ITSELF = 3;          // the first helper VERSION that knows UPDATE (2.1.1)
+
+    /**
+     * Once per process (so once after each update): ask the running helper to swap itself for ours.
+     * It does nothing if it's already the same. An older helper is replaced with the start script,
+     * if the app was just updated and can run it.
+     */
+    private static void updateHelper(Context c, int version, OutputStream out) throws java.io.IOException {
+        if (updateAsked || !Prefs.enabled(c)) return;
+        if (version >= SWAPS_ITSELF) {
+            updateAsked = true;
+            replaceOld = false;
+            swappingUntil = SystemClock.elapsedRealtime() + 15000;
+            out.write("UPDATE\n".getBytes("UTF-8"));
+            out.flush();
+            Log.i(TAG, "instant Home: asked the helper (" + version + ") to update itself if needed");
+        } else if (replaceOld && READY.equals(state(c)) && claim()) {
+            updateAsked = true;
+            replaceOld = false;
+            start(c, false, "app updated", null);
+        }
+    }
 
     /** Talks to the helper until the connection ends. False if it isn't running. */
     private static boolean connect(Context c) {
@@ -320,27 +351,25 @@ final class FastHome {
             return false;
         }
         socket = s;
-        connected = true;
-        synchronized (lock) { retries = 0; nextTry = 0; }
-        Log.i(TAG, String.format(java.util.Locale.US, "instant Home: connected to the helper, %.1f s after boot", sinceBoot()));
-        changed();
-        boolean released = false;
+        boolean released = false, hadHello = false;
         try {
             s.setTcpNoDelay(true);
             BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream(), "UTF-8"));
             OutputStream out = s.getOutputStream();
-            // With an always-on VPN we can't start a new helper after an update ourselves: once per
-            // process (so once after each update), ask the running one to swap itself for ours. It
-            // does nothing if it's already the same. Helpers before 2.1.1 ignore this.
-            if (!updateAsked && Prefs.enabled(c) && TvSetup.alwaysOnVpn(c) != null) {
-                updateAsked = true;
-                out.write("UPDATE\n".getBytes("UTF-8"));
-                out.flush();
-                Log.i(TAG, "instant Home: asked the helper to update itself if needed");
-            }
             String line;
             while ((line = in.readLine()) != null) {
-                if (line.equals("HOME")) {
+                if (line.startsWith("HELLO ")) {
+                    // It hangs up on anyone but its own app, so only now is this a working connection.
+                    connected = true;
+                    turnedAway = false;
+                    synchronized (lock) { retries = 0; nextTry = 0; }
+                    Log.i(TAG, String.format(java.util.Locale.US, "instant Home: connected to the helper, %.1f s after boot", sinceBoot()));
+                    changed();
+                    int version = 0;
+                    try { version = Integer.parseInt(line.substring(6).trim()); } catch (NumberFormatException ignored) { }
+                    helperVersion = version;
+                    updateHelper(c, version, out);
+                } else if (line.equals("HOME")) {
                     // Answer first: the helper hands the press to Fire OS if we don't, or say NO.
                     // Paused (redirect off): always NO, so Home goes to Fire OS as usual.
                     boolean ok = Prefs.enabled(c) && RedirectService.takeHomeFromHelper();
@@ -374,8 +403,18 @@ final class FastHome {
         } finally {
             try { s.close(); } catch (Exception ignored) { }
             socket = null;
+            hadHello = connected;
             connected = false;
+            helperVersion = 0;
             remote = null;
+        }
+        if (!hadHello) {
+            // It hung up without a word: a helper from before Home Redirect was uninstalled and
+            // installed again. It stops by itself within seconds; look again shortly.
+            if (!turnedAway) Log.i(TAG, "instant Home: the helper running isn't ours; waiting for it to stop");
+            turnedAway = true;
+            idle(3000);
+            return true;
         }
         if (released) {
             unpause(c, "Back held for 10 seconds");
@@ -387,6 +426,10 @@ final class FastHome {
                 if (starting) {
                     // our own start script is replacing it (after an app update): just reconnect
                     Log.i(TAG, "instant Home: the helper is being replaced");
+                    return true;
+                }
+                if (SystemClock.elapsedRealtime() < swappingUntil) {
+                    Log.i(TAG, "instant Home: the helper is swapping itself for the new one");
                     return true;
                 }
                 long wait = retries < RETRY.length ? RETRY[retries] : 0;
@@ -433,8 +476,10 @@ final class FastHome {
                     // not connected to it: connect just to stop it, in case it's running anyway
                     Socket t = new Socket();
                     t.connect(new InetSocketAddress("127.0.0.1", PORT), 500);
+                    t.setSoTimeout(2000);
                     t.getOutputStream().write("STOP\n".getBytes("UTF-8"));
-                    t.close();
+                    // Stay until it hangs up: it checks who is connected, which needs us still here.
+                    try { while (t.getInputStream().read() >= 0) { } } finally { t.close(); }
                 }
             } catch (Exception ignored) {
             }
@@ -511,6 +556,7 @@ final class FastHome {
      * hasn't switched the redirect on since (the helper leaves a "released" file).
      */
     static String script(Context c, boolean byUser) {
+        int uid = android.os.Process.myUid();           // the helper only talks to this app
         String lib = c.getApplicationInfo().nativeLibraryDir + "/libhomekeyd.so";
         return "D=" + DIR + "; mkdir -p $D && cd $D || { echo FAST_FAILED: no folder; exit 0; }; "
                 + (byUser ? "rm -f released; "
@@ -518,8 +564,9 @@ final class FastHome {
                 + "alive() { P=$(cat homekeyd.pid 2>/dev/null); [ -n \"$P\" ] && [ \"$(cat /proc/$P/comm 2>/dev/null)\" = homekeyd ]; }; "
                 + "NEW=0; cmp -s '" + lib + "' homekeyd || { cp '" + lib + "' homekeyd.new && chmod 755 homekeyd.new "
                 + "&& mv homekeyd.new homekeyd && NEW=1; }; "
+                + "[ \"$(cat uid 2>/dev/null)\" = " + uid + " ] || NEW=1; "   // an older one, or from before a reinstall
                 + "if alive && [ $NEW = 1 ]; then kill $P; sleep 0.5; fi; "
-                + "alive || { rm -f state; setsid nohup ./homekeyd </dev/null >/dev/null 2>&1 & }; "
+                + "alive || { rm -f state; setsid nohup ./homekeyd " + uid + " '" + c.getPackageCodePath() + "' </dev/null >/dev/null 2>&1 & }; "
                 + "i=0; while [ $i -lt 30 ] && ! alive; do sleep 0.1; i=$((i+1)); done; "
                 + "if alive; then echo " + STARTED + " $P; else echo FAST_FAILED: not running; fi";
     }

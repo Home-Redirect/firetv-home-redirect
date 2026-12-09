@@ -42,6 +42,15 @@ final class Buttons {
     static final String SCREENSAVER = "@screensaver";
     static final String SCREENSAVER_NAME = "Screensaver";
 
+    /** A choice meaning Amazon's own home screen, left alone until Home is next pressed. */
+    static final String AMAZON_HOME = "@amazonhome";
+    static final String AMAZON_HOME_NAME = "Amazon's home";
+
+    /** Is this one of the choices above, rather than an app's package? */
+    static boolean special(String choice) {
+        return choice != null && choice.startsWith("@");
+    }
+
     private static final String OLD_APPS = "apps_button";   // a test build's single APPS setting
 
     /** 1 to 4 for the app buttons, LIVE for Live TV, or 0 if it isn't one of them. */
@@ -65,7 +74,7 @@ final class Buttons {
 
     private static String key(int code) { return "button_" + code; }
 
-    /** The choice for a button: LAUNCHER, an app's package, or null for its normal thing. */
+    /** The choice for a button: one of the special ones, an app's package, or null for its normal thing. */
     static String choice(Context c, int code) {
         SharedPreferences p = Prefs.get(c);
         if (code == APPS && p.contains(OLD_APPS)) {

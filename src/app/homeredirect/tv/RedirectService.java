@@ -109,6 +109,11 @@ public class RedirectService extends AccessibilityService
     private long screenOnAt;                        // uptime the screen last came on
     private long wakeHomeUntil;                     // a Home press just woke the TV
 
+    // A button set to Amazon's home opened it: leave it alone until Home is pressed, the launcher is
+    // opened or the TV sleeps. Apps opened from it can come back to it.
+    private boolean visiting;
+    private long visitAt;
+
     // cover
     private WindowManager wm;
     private FrameLayout cover;
@@ -170,6 +175,7 @@ public class RedirectService extends AccessibilityService
             boolean on = Intent.ACTION_SCREEN_ON.equals(i.getAction());
             if (on && !screenOn) screenOnAt = SystemClock.uptimeMillis();
             screenOn = on;
+            if (!on) endVisit("screen off");
             if (redirecting || SystemClock.uptimeMillis() < wakeHomeUntil) Log.i(TAG, "screen " + (on ? "on" : "off"));
         }
     };
@@ -233,6 +239,17 @@ public class RedirectService extends AccessibilityService
     private int bounces;
     private long bouncedAt, restUntil;
 
+    /** On a visit to the built-in home. Not if a Home press could go unseen (no helper, no system log). */
+    private boolean visiting() {
+        return visiting && (logRunning || FastHome.running());
+    }
+
+    private void endVisit(String why) {
+        if (!visiting) return;
+        visiting = false;
+        Log.i(TAG, "visit to built-in home over (" + why + ")");
+    }
+
     private void handleEvent(AccessibilityEvent e) {
         if (e == null || !usable) return;
         // The service only subscribes to window state and window list changes.
@@ -242,6 +259,7 @@ public class RedirectService extends AccessibilityService
             if (pkg == null) return;
 
             if (pkg.equals(target)) {
+                if (e.getEventTime() > visitAt + 1000) endVisit("launcher opened");
                 if (redirecting && e.getEventTime() >= lastOpen && lastOpen > 0) onTargetArrived();
                 return;
             }
@@ -250,7 +268,7 @@ public class RedirectService extends AccessibilityService
 
             if (homes.contains(cls)) {
                 lastStockActivity = cls;
-                if (SystemClock.uptimeMillis() < appHandoffUntil) return;   // opened by an app
+                if (SystemClock.uptimeMillis() < appHandoffUntil || visiting()) return;   // opened by an app
                 // The built-in home screen itself is now in front.
                 if (!redirecting) {
                     if (tugOfWar()) return;
@@ -272,7 +290,7 @@ public class RedirectService extends AccessibilityService
 
         // Window list changed (no class name). Only useful as an early hint when the user
         // returns to the built-in home screen (e.g. with Back) and we're not redirecting yet.
-        if (!redirecting && SystemClock.uptimeMillis() >= appHandoffUntil) {
+        if (!redirecting && !visiting() && SystemClock.uptimeMillis() >= appHandoffUntil) {
             String top = topAppPackage();
             Set<String> homes = top == null ? null : stockHomes.get(top);
             if (homes != null && homes.contains(lastStockActivity)) {
@@ -346,6 +364,7 @@ public class RedirectService extends AccessibilityService
             }
             why = "built-in home opened by " + opener;
         }
+        endVisit(why);
         appHandoffUntil = 0;
         bounces = 0;                                            // a real Home press: always answered
         restUntil = 0;
@@ -404,13 +423,19 @@ public class RedirectService extends AccessibilityService
         // The screensaver (see below): Ambient, or else Android's "start it now" screen (SystemUI's
         // Somnambulator), which any app may open, with no animation.
         final boolean dream = Buttons.SCREENSAVER.equals(choice);
-        final Intent app = dream
+        final boolean amazon = Buttons.AMAZON_HOME.equals(choice);
+        final Intent app = amazon ? Launchers.builtInHome(s) : dream
                 ? new Intent(Intent.ACTION_MAIN).setClassName("com.android.systemui", "com.android.systemui.Somnambulator")
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION)
                 : Launchers.appIntent(s, choice);
         if (app == null) return false;
         s.main.post(new Runnable() { @Override public void run() {
             if (s.redirecting) s.finishRedirect();
+            s.main.removeCallbacks(s.fallbackOpen);
+            if (amazon) {
+                s.visiting = true;
+                s.visitAt = SystemClock.uptimeMillis();
+            }
             try {
                 if (dream) {
                     // Amazon's Ambient opened directly: it starts itself as the screensaver at once,
@@ -440,6 +465,7 @@ public class RedirectService extends AccessibilityService
 
     private void openFromHelper() {
         long now = SystemClock.uptimeMillis();
+        endVisit("Home pressed");
         if (!screenOn || now - screenOnAt < JUST_WOKE) {
             // This press woke the TV, and Fire OS opens its own home as it wakes: that comes
             // after the launcher below, so catch it straight away (onHomeStarting).

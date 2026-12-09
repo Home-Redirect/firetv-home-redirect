@@ -113,9 +113,41 @@ final class Launchers {
         return i;
     }
 
+    /** How to open the TV's own home screen, or null if there isn't one. */
+    static Intent builtInHome(Context c) {
+        Intent home = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME);
+        // highest priority first, so Amazon's launcher comes before its other home activities
+        for (ResolveInfo ri : c.getPackageManager().queryIntentActivities(home, 0)) {
+            if (ri.activityInfo == null) continue;
+            String pkg = ri.activityInfo.packageName;
+            if (pkg.toLowerCase().contains("setting") || !isBuiltIn(c, pkg)) continue;
+            return home.setClassName(pkg, ri.activityInfo.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        }
+        return null;
+    }
+
+    static final String APPSTORE = "com.amazon.venezia";
+
+    /**
+     * The Appstore itself. Its normal entry only jumps to Amazon's home screen, which the redirect
+     * then leaves. Null if this TV's Appstore doesn't have this screen, or won't let us open it.
+     */
+    private static Intent appstoreIntent(Context c) {
+        Intent i = new Intent("com.amazon.venezia.ade.FIND_LAUNCH").setPackage(APPSTORE);
+        ResolveInfo ri = c.getPackageManager().resolveActivity(i, 0);
+        if (ri == null || ri.activityInfo == null || !ri.activityInfo.exported) return null;
+        String needs = ri.activityInfo.permission;
+        if (needs != null && c.checkSelfPermission(needs) != PackageManager.PERMISSION_GRANTED) return null;
+        return i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+    }
+
     /** How to open an app the normal way (as from the apps list), or null if it can't be. */
     static Intent appIntent(Context c, String pkg) {
         if (pkg == null) return null;
+        if (APPSTORE.equals(pkg)) {
+            Intent store = appstoreIntent(c);
+            if (store != null) return store;
+        }
         PackageManager pm = c.getPackageManager();
         Intent i = pm.getLeanbackLaunchIntentForPackage(pkg);
         if (i == null) i = pm.getLaunchIntentForPackage(pkg);

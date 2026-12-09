@@ -457,13 +457,14 @@ public class SettingsActivity extends Activity {
         return choice == null ? Buttons.NORMAL
                 : Buttons.LAUNCHER.equals(choice) ? launcher
                 : Buttons.SCREENSAVER.equals(choice) ? Buttons.SCREENSAVER_NAME
+                : Buttons.AMAZON_HOME.equals(choice) ? Buttons.AMAZON_HOME_NAME
                 : Launchers.label(this, choice).toString();
     }
 
     /** What a remote button is set to open, or null for its normal thing (also when the app has gone). */
     private String buttonChoice(int code) {
         String choice = Buttons.choice(this, code);
-        if (choice == null || Buttons.LAUNCHER.equals(choice) || Buttons.SCREENSAVER.equals(choice)) return choice;
+        if (choice == null || Buttons.special(choice)) return choice;
         return Launchers.appIntent(this, choice) == null ? null : choice;
     }
 
@@ -515,6 +516,7 @@ public class SettingsActivity extends Activity {
         apps.add(0, null);                              // null: its normal thing
         apps.add(1, Buttons.LAUNCHER);
         apps.add(2, Buttons.SCREENSAVER);
+        if (Launchers.builtInHome(this) != null) apps.add(3, Buttons.AMAZON_HOME);
         String[] names = new String[apps.size()];
         int checked = 0;
         for (int i = 0; i < names.length; i++) {
@@ -522,6 +524,7 @@ public class SettingsActivity extends Activity {
             names[i] = p == null ? "Default (" + Buttons.normalMeaning(code) + ")"
                     : Buttons.LAUNCHER.equals(p) ? Launchers.label(this, launcherPkg) + " (your launcher)"
                     : Buttons.SCREENSAVER.equals(p) ? Buttons.SCREENSAVER_NAME
+                    : Buttons.AMAZON_HOME.equals(p) ? Buttons.AMAZON_HOME_NAME
                     : Launchers.label(this, p).toString();
             if (p == null ? current == null : p.equals(current)) checked = i;
         }
@@ -536,12 +539,16 @@ public class SettingsActivity extends Activity {
                         // Button 3 is APPS on some remotes: Amazon's apps list opens inside Amazon's
                         // home, which a launcher with its own service (Monet's) may bounce straight
                         // back, but only while that service is on.
-                        ComponentName own = code == Buttons.APPS && p == null
+                        boolean toAmazon = Buttons.AMAZON_HOME.equals(p);
+                        ComponentName own = toAmazon || code == Buttons.APPS && p == null
                                 ? Launchers.accessibilityService(SettingsActivity.this, launcherPkg) : null;
                         if (own != null && Repair.isOn(SettingsActivity.this, own)) {
                             String name = Launchers.label(SettingsActivity.this, launcherPkg).toString();
-                            TvSetup.dialog(SettingsActivity.this, Buttons.name(code),
-                                    "If button 3 is APPS on your remote: Amazon's apps list opens inside Amazon's "
+                            TvSetup.dialog(SettingsActivity.this, Buttons.name(code), toAmazon
+                                    ? name + " may bring itself straight back when Amazon's home opens, because "
+                                            + name + "'s own features are on.\n\nIf that happens, switch those "
+                                            + "features off in Home Redirect, or choose something else for this button."
+                                    : "If button 3 is APPS on your remote: Amazon's apps list opens inside Amazon's "
                                             + "home screen, so " + name + " may bring itself straight back.\n\n"
                                             + "If that happens, choose " + name + " or another app for button 3 "
                                             + "instead.", null, null);
