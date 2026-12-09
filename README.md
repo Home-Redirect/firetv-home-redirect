@@ -39,7 +39,7 @@ Home Redirect then opens on your TV and switches itself on.
 ## Undoing or uninstalling
 
 - **Quick undo:** hold **Back** on the remote for 10 seconds. Home Redirect lets go of the remote and switches the redirect off, so Home goes back to Amazon's home until you switch **Redirect Home button** on again in Home Redirect. This works even if you can't get into the app, as long as [Instant Home](#instant-home) is running.
-- **Remove it completely:** switch **Redirect Home button** off in Home Redirect, uninstall it (**Settings > Applications > Manage Installed Applications**), then restart the Fire TV.
+- **Remove it completely:** switch **Redirect Home button** off in Home Redirect, uninstall it (**Settings > Applications > Manage Installed Applications**), then restart the Fire TV. **Don't skip the restart:** part of Home Redirect (the Instant Home helper) can keep running after you uninstall, and restarting clears it.
 
 If you uninstall it with the redirect still on, the Instant Home helper passes Home on to Fire OS until the TV restarts, and the restart removes it. If you used **Turn off always-on** for your VPN, set it back with `adb shell settings put secure always_on_vpn_app <its package name>`, then restart.
 
