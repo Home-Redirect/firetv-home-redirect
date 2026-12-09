@@ -154,6 +154,8 @@ If a VPN app is set as **always-on**, Fire TV won't let Home Redirect start the 
 
 Switching **Redirect Home button** off doesn't stop the helper while Home Redirect can't start it by itself: it pauses it instead. Home goes to Fire TV as usual, and when you switch the redirect back on, instant Home is back straight away, with nothing to start again. To stop it fully, select **Instant Home** (shown as **Paused**) and then **Stop instant Home**.
 
+**Updates:** with always-on turned off, Home Redirect starts the new helper itself after an update, as on any other TV. With always-on kept, instant Home now updates itself when Home Redirect updates (from 2.1.1 on), so you don't need to run the command again after an update. Updating from an earlier version, run it once after installing 2.1.1; until then Home stays instant, but the Live TV and app buttons do their normal thing.
+
 ## Privacy
 
 - **READ_LOGS:** used only to spot the single line Fire OS writes when the home screen is opened. Nothing is stored or sent anywhere.
