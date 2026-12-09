@@ -47,15 +47,30 @@ final class Launchers {
         return out;
     }
 
-    /** Packages the user can pick as their launcher: every home app that isn't built in. */
+    /**
+     * Packages the user can pick as their launcher: every home app that isn't built in.
+     * Built in means a system app, not a package name: LeanBackOnFire, for one, is a
+     * launcher you install yourself but is called com.amazon.tv.leanbacklauncher.
+     */
     static List<String> choices(Context c) {
         List<String> out = new ArrayList<>();
         for (String pkg : homeActivities(c).keySet()) {
             if (pkg.equals(c.getPackageName()) || pkg.toLowerCase().contains("setting")) continue;
-            if (pkg.startsWith("com.amazon.") || pkg.startsWith("com.google.android.")) continue;
+            if (isBuiltIn(c, pkg)) continue;
             out.add(pkg);
         }
         return out;
+    }
+
+    /** Is this app part of the TV's own software (installed with it, even if updated since)? */
+    static boolean isBuiltIn(Context c, String pkg) {
+        try {
+            int flags = c.getPackageManager().getApplicationInfo(pkg, 0).flags;
+            return (flags & (android.content.pm.ApplicationInfo.FLAG_SYSTEM
+                    | android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0;
+        } catch (PackageManager.NameNotFoundException e) {
+            return true;
+        }
     }
 
     /**
