@@ -208,6 +208,10 @@ ANDROID_JAR=/path/to/android-30/android.jar ./build.sh
 ```
 Requires `aapt`, a JDK (11+), `dx`, `zipalign`, `apksigner` and `keytool`. On Ubuntu: `apt install aapt dalvik-exchange zipalign apksigner openjdk-17-jdk`. The instant Home helper (`native/homekeyd.c`) also needs the Android NDK (`sdkmanager "ndk;27.3.13750724"`); `build.sh` finds it in the Android SDK folder, or set `NDK_BIN` to its `toolchains/llvm/prebuilt/<host>/bin` folder.
 
+## Support the project
+
+Home Redirect is free and always will be. If it's useful to you and you'd like to say thanks, you can leave a small tip (even £1/$1) on [Ko-fi](https://ko-fi.com/homeredirect). It's never expected.
+
 ## Credits
 
 Thanks to [Glass Dock](https://github.com/leolion3/GlassDock), whose documentation showed that an accessibility service can stand in for the Home button on Fire OS. Home Redirect is a separate implementation and contains no Glass Dock code.
