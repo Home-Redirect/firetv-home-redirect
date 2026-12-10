@@ -47,7 +47,7 @@ final class Updates {
 
     private static final Pattern TAG = Pattern.compile("\"tag_name\"\\s*:\\s*\"v?([0-9][0-9.]*)\"");
 
-    static boolean enabled(Context c) { return Prefs.get(c).getBoolean(KEY_CHECK, true); }
+    static boolean enabled(Context c) { return Repair.setUp(c) && Prefs.get(c).getBoolean(KEY_CHECK, true); }
 
     static String current(Context c) {
         try {

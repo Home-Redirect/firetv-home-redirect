@@ -16,7 +16,7 @@ A few minutes, once, with just the remote. No computer needed.
    No Developer options? Go to **Settings > My Fire TV > About**, select your device name 7 times, then go back.
 2. **Install your launcher and Home Redirect.** For Home Redirect, open the **Downloader** app and enter code **`7857609`**.
 3. **Open Home Redirect and select Set up on this TV**, then **Start**. Your TV asks two questions:
-   - **Connection request:** select **OK**. Home Redirect opens a private connection to the TV itself for a few seconds. None of your internet traffic goes through it.
+   - **Connection request:** press Down, then select **OK**. Home Redirect opens a private connection to the TV itself for a few seconds. None of your internet traffic goes through it.
    - **Allow USB debugging?:** tick **Always allow**, then select **OK** (not Back).
 4. **Done.** Home Redirect restarts and switches itself on. If you have more than one launcher, pick one. Then press Home.
 
@@ -39,7 +39,12 @@ Home Redirect then opens on your TV and switches itself on.
 ## Undoing or uninstalling
 
 - **Quick undo:** hold **Back** on the remote for 10 seconds. Home Redirect lets go of the remote and switches the redirect off, so Home goes back to Amazon's home until you switch **Redirect Home button** on again in Home Redirect. This works even if you can't get into the app, as long as [Instant Home](#instant-home) is running.
-- **Remove it completely:** switch **Redirect Home button** off in Home Redirect, uninstall it (**Settings > Applications > Manage Installed Applications**), then restart the Fire TV. **Don't skip the restart:** part of Home Redirect (the Instant Home helper) can keep running after you uninstall, and restarting clears it.
+- **Undo setup:** select **Undo setup** at the bottom of Home Redirect, then **Undo**. It takes back everything setup allowed, removes the Instant Home helper, switches off your launcher's features if you switched them on in Home Redirect, and clears your choices, as if you'd just installed it. Home goes back to Amazon's home. With an always-on VPN, or if you'd rather use a computer or phone, run this after `adb connect`:
+  ```
+  adb shell "content read --uri content://app.homeredirect.tv/undo | sh"
+  ```
+  ADB debugging stays on; switch it off in **Developer options** if you don't need it.
+- **Remove it completely:** use **Undo setup** (above), uninstall Home Redirect (**Settings > Applications > Manage Installed Applications**), then restart the Fire TV. **Don't skip the restart:** it clears anything that's still running.
 
 If you uninstall it with the redirect still on, the Instant Home helper notices within about 10 seconds and stops (from 2.2.0 on; before that, it passes Home on to Fire OS until the TV restarts). If you used **Turn off always-on** for your VPN, set it back with `adb shell settings put secure always_on_vpn_app <its package name>`, then restart.
 
@@ -49,6 +54,7 @@ If you uninstall it with the redirect still on, the Instant Home helper notices 
 - Only the Home button is redirected. Fire TV Settings (from your launcher or the remote's Settings button) works as normal.
 - **Instant Home**: catches Home before Fire TV sees it, so your launcher opens straight away with no black screen. See [Instant Home](#instant-home).
 - Holding Home still opens Fire TV's quick menu.
+- **Home sound** (off by default): plays the sound Amazon's home screen makes when you press Home, which is otherwise lost with Instant Home. It's played from Amazon's own app on your TV, or as Fire TV's standard click if that isn't there.
 - **Preset app buttons**: choose what the remote's **Live TV** button and four preset app buttons (Button 1 to 4) open: what's printed on the button, your launcher, the screensaver (Amazon's Ambient, straight away), Amazon's home (it stays open until you press Home), or any app (the Appstore opens as itself, not through Amazon's home). Needs Instant Home. The numbers are positions, not apps: on the Fire TV Stick 4K Max remote they're Prime Video, Netflix, APPS and Amazon Music, and other remotes (such as the Fire TV Cube's) print different apps in the same four places.
 
   **Why only these buttons?** Home Redirect only handles buttons that Fire OS keeps from other apps. Fire OS deals with Home, Live TV and the preset app buttons itself, before any app sees them, so a launcher's own button remapper (such as Monet's) can't change them: pressing the button to remap it just opens its app. Those remappers are made for every Android TV box, so they don't say which buttons Fire TV holds back. For every other button, use your launcher's remapper.
@@ -117,7 +123,7 @@ If your launcher has its own accessibility service (Monet, for example, uses one
 
 ### The settings screen
 
-Once everything is set up, it shows **Setup complete ✓**. If anything is missing, it shows **Set up on this TV** and a **Set up with a computer** row. The computer row shows the two commands, already filled in with your Fire TV's IP address, and a **New to ADB?** button with first-time help.
+Until everything is set up, it shows **Set up on this TV** and a **Set up with a computer** row. The computer row shows the two commands, already filled in with your Fire TV's IP address, and a **New to ADB?** button with first-time help.
 
 ## What you'll see
 
@@ -125,14 +131,14 @@ Pressing Home opens your launcher straight away, with no black screen, once **in
 
 ## Instant Home
 
-Instant Home is part of the redirect, not a separate setting. Home Redirect runs a small helper on the TV that takes the remote's button presses before Fire TV does and passes every one on unchanged, except Home:
+Instant Home is part of the redirect and on by default. Home Redirect runs a small helper on the TV that takes the remote's button presses before Fire TV does and passes every one on unchanged, except Home:
 
 - **Press Home:** Home Redirect opens your launcher straight away. Fire TV never sees the press, so there's no black screen and no Amazon home.
 - **Hold Home:** the press goes on to Fire TV, so the quick menu opens as before.
 
-**Set up on this TV** starts it for you. If you set up with a computer, select **Instant Home** under Setup in Home Redirect: it asks the same two questions as Set up on this TV, once. Only the TV's ADB can run the helper, so ADB debugging has to stay on.
+**Set up on this TV** starts it for you. If you set up with a computer, select **Instant Home** (it says **Set up**) in Home Redirect: it asks the same two questions as Set up on this TV, once. Only the TV's ADB can run the helper, so ADB debugging has to stay on.
 
-The helper keeps running until the TV restarts; Home Redirect then starts it again by itself, usually within a few seconds of the TV starting. Until it's running, Home works the usual way (with the black screen), so you never land on Amazon's home. Switching **Redirect Home button** off stops the helper too (but see [with an always-on VPN](#instant-home-with-an-always-on-vpn)). If anything goes wrong with the helper, Fire TV gets the remote straight back.
+The helper keeps running until the TV restarts; Home Redirect then starts it again by itself, usually within a few seconds of the TV starting. Until it's running, Home works the usual way (with the black screen), so you never land on Amazon's home. To use the redirect without it, switch **Instant Home** off: Home still opens your launcher, with the short black screen, and the preset app buttons do their normal thing. Switching either **Instant Home** or **Redirect Home button** off stops the helper (but see [with an always-on VPN](#instant-home-with-an-always-on-vpn)). If anything goes wrong with the helper, Fire TV gets the remote straight back.
 
 If a VPN app is connected, it's disconnected for a moment each time the helper starts, and Home Redirect switches it back on.
 
@@ -145,14 +151,14 @@ If a VPN app is set as **always-on**, Fire TV won't let Home Redirect start the 
   adb connect YOUR-FIRE-TV-IP:5555
   adb shell "content read --uri content://app.homeredirect.tv/instant | sh"
   ```
-  It does nothing if instant Home is already running, or if Redirect Home button is off. Your VPN stays connected.
+  It does nothing if instant Home is already running, or if Instant Home or Redirect Home button is off. Your VPN stays connected.
 - **Turn off always-on, and Home Redirect restarts your VPN for you** (only for VPN apps that let other apps switch them on; for others, Home Redirect only offers the first way): select **Turn off always-on**, then turn always-on off once from a computer and restart the TV:
   ```
   adb shell settings delete secure always_on_vpn_app
   ```
   After each restart, Home Redirect starts instant Home, then restarts your VPN (a few seconds after your home screen appears), and switches it back on whenever it's off. **Keep VPN on** in Home Redirect turns this off (the row only shows while always-on is off). To make your VPN always-on again: `adb shell settings put secure always_on_vpn_app <its package name>`, then restart.
 
-Switching **Redirect Home button** off doesn't stop the helper while Home Redirect can't start it by itself: it pauses it instead. Home goes to Fire TV as usual, and when you switch the redirect back on, instant Home is back straight away, with nothing to start again. To stop it fully, select **Instant Home** (shown as **Paused**) and then **Stop instant Home**.
+Switching **Instant Home** or **Redirect Home button** off doesn't stop the helper while Home Redirect can't start it by itself: it pauses it instead. Home goes to Fire TV as usual, and when you switch it back on, instant Home is back straight away, with nothing to start again. To stop it fully, switch **Redirect Home button** off, select **Instant Home** (shown as **Paused**) and then **Stop instant Home**.
 
 **Updates:** instant Home updates itself when Home Redirect updates (from 2.1.1 on), so you don't need to run the command again after an update. Updating from a version before that, run it once after installing; until then Home stays instant, but the Live TV and app buttons do their normal thing.
 
@@ -170,7 +176,7 @@ Switching **Redirect Home button** off doesn't stop the helper while Home Redire
 
 ## Troubleshooting
 
-- **Home still goes to Amazon:** open Home Redirect and check it says **Setup complete**.
+- **Home still goes to Amazon:** open Home Redirect and check that **Redirect Home button** is on, and that it doesn't show **Set up on this TV** (if it does, select it).
 - **It stopped working after a while, or after the app was force-closed:** Android switches the redirect off when the app is force-closed, and Fire OS sometimes does so after an update. Just open Home Redirect and Auto-repair switches it back on. If it doesn't, run the setup command again.
 - **A launcher's first-time setup sends you to Settings > Applications:** some launchers (Projectivy, for example) ask for notification access, which Fire TV doesn't let apps grant. Press Back to carry on with the launcher's setup. To grant it anyway, find the launcher's listener with `adb shell cmd package query-services --components -a android.service.notification.NotificationListenerService` and switch it on with `adb shell cmd notification allow_listener <that line>`.
 - **Home goes back to your launcher even with the redirect off:** your launcher's own service is bringing it back. Switching **Redirect Home button** off pauses it automatically; if you've switched **<launcher> features** back on, switch it off too.
@@ -180,7 +186,7 @@ Switching **Redirect Home button** off doesn't stop the helper while Home Redire
 - **Instant Home stopped working, or the remote acts strangely:** hold Back for 10 seconds. The helper lets go of the remote straight away and **Redirect Home button** switches off (Home goes to Amazon's home until you switch it on again in Home Redirect). Other remapping apps (such as Stickman) can't share the remote with it: use one or the other.
 - **Updates can't install:** if you set up with a version before 1.9.2, select **Install updates** in Home Redirect, then **Fix**, press Select on **Install unknown apps**, then Select on Home Redirect (already highlighted). Or run the setup command again.
 - **Updating from a version before 1.9.0:** older versions can't update themselves, so install the new one the same way you installed the first. From then on, updates come to you.
-- **Logs:** `adb logcat -s HomeRedirect` shows what the redirect is doing.
+- **Logs:** `adb logcat -d -s HomeRedirect` shows what the redirect has been doing. Home Redirect gives the TV's log more room (4 MB for the main log and 1 MB for the system log, unless they're already bigger), so a problem is still in it for a while afterwards (about 25 minutes on a 4K Max). The size goes back to normal when the TV restarts, until Home Redirect starts again.
 
 ## Compatibility
 

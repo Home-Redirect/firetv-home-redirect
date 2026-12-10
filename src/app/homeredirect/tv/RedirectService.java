@@ -159,7 +159,10 @@ public class RedirectService extends AccessibilityService
 
     @Override
     public void onDestroy() {
-        if (running == this) running = null;
+        if (running == this) {
+            running = null;
+            HomeSound.set(this, false);
+        }
         Prefs.get(this).unregisterOnSharedPreferenceChangeListener(this);
         try { unregisterReceiver(packagesChanged); } catch (Exception ignored) { }
         try { unregisterReceiver(screenChanged); } catch (Exception ignored) { }
@@ -193,6 +196,7 @@ public class RedirectService extends AccessibilityService
     private void reload() {
         target = Prefs.target(this);
         stockHomes = Launchers.stockHomes(this, target);
+        HomeSound.set(this, Prefs.homeSound(this));
         usable = target != null && Prefs.enabled(this) && Launchers.openIntent(this, target) != null;
         // Switched off, or the launcher was removed, mid-redirect: take the cover away now
         // rather than leaving a black screen up until the time limit.
@@ -339,6 +343,50 @@ public class RedirectService extends AccessibilityService
         }}, "HomeRedirectLog");
         t.setDaemon(true);
         t.start();
+        // On its own, so it can't hold up the watcher above.
+        Thread size = new Thread(new Runnable() { @Override public void run() {
+            growLog("main", 4);                     // about 25 minutes on a 4K Max
+            growLog("system", 1);                   // hours
+        }}, "HomeRedirectLogSize");
+        size.setDaemon(true);
+        size.start();
+    }
+
+    /** "main: ring buffer is 256 KiB (...", or "256Kb" before Android 10. */
+    private static final Pattern LOG_SIZE = Pattern.compile("ring buffer is (\\d+) ?([KMG])");
+
+    /**
+     * Give a system log more room, so our lines are still there when someone saves a log after a
+     * problem. Never makes it smaller. Android sets it back when the TV restarts, so this runs
+     * each time the service starts.
+     */
+    private static void growLog(String buffer, int megabytes) {
+        try {
+            Matcher m = LOG_SIZE.matcher(logcat("-b", buffer, "-g"));
+            if (!m.find()) return;
+            long kb = Long.parseLong(m.group(1)) * ("K".equals(m.group(2)) ? 1 : "M".equals(m.group(2)) ? 1024 : 1024 * 1024);
+            if (kb >= megabytes * 1024L) return;
+            logcat("-b", buffer, "-G", megabytes + "M");
+            Log.i(TAG, "log size (" + buffer + "): " + kb + " KB -> " + megabytes + " MB, now "
+                    + logcat("-b", buffer, "-g").trim());
+        } catch (Exception ex) {
+            Log.i(TAG, "couldn't change the log size: " + ex);
+        }
+    }
+
+    /** Runs logcat with these options and returns the first line it prints. */
+    private static String logcat(String... options) throws Exception {
+        String[] cmd = new String[options.length + 1];
+        cmd[0] = "logcat";
+        System.arraycopy(options, 0, cmd, 1, options.length);
+        Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
+        try {
+            String line = new BufferedReader(new InputStreamReader(p.getInputStream())).readLine();
+            p.waitFor();
+            return line == null ? "" : line;
+        } finally {
+            p.destroy();
+        }
     }
 
     private void stopLogWatcher() {
@@ -410,6 +458,13 @@ public class RedirectService extends AccessibilityService
         return true;
     }
 
+    /** The settings screen: let the user hear the Home sound they've just switched on. */
+    static void previewHomeSound() {
+        final RedirectService s = running;
+        if (s == null) return;
+        s.main.postDelayed(new Runnable() { @Override public void run() { HomeSound.play(s); } }, 400);
+    }
+
     /**
      * One of the remote's app buttons (Buttons), from the helper: opens what the user chose for it.
      * False (the helper then passes it on to Fire OS) for its normal thing, or if the app is gone.
@@ -465,6 +520,7 @@ public class RedirectService extends AccessibilityService
 
     private void openFromHelper() {
         long now = SystemClock.uptimeMillis();
+        HomeSound.play(this);
         endVisit("Home pressed");
         if (!screenOn || now - screenOnAt < JUST_WOKE) {
             // This press woke the TV, and Fire OS opens its own home as it wakes: that comes

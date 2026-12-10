@@ -45,7 +45,6 @@ public class SettingsActivity extends Activity {
     private static final int FOCUS_TEXT = Color.rgb(20, 20, 24);
     private static final int FOCUS_DIM = Color.rgb(110, 110, 118);
     private static final int NEEDS = Color.rgb(255, 120, 100);
-    private static final int WORKING = Color.rgb(110, 210, 140);
 
     private static final Typeface REGULAR = Typeface.create("sans-serif", Typeface.NORMAL);
     private static final Typeface MEDIUM = Typeface.create("sans-serif-medium", Typeface.NORMAL);
@@ -180,7 +179,9 @@ public class SettingsActivity extends Activity {
         autoPickLauncher();
         final String target = Prefs.target(this);
         final String pkg = getPackageName();
-        final boolean on = Prefs.enabled(this);
+        // Nothing works until setup (or after Undo setup): show those rows greyed Off, not On.
+        final boolean setUp = Repair.setUp(this);
+        final boolean on = setUp && Prefs.enabled(this);
         PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
 
         // Switch the redirect service back on by itself if it was turned off (needs Auto-repair).
@@ -195,7 +196,7 @@ public class SettingsActivity extends Activity {
         String launcher = target == null ? null : Launchers.label(this, target).toString();
 
         // A page whose rows no longer apply (Remap app buttons with the redirect off) closes itself.
-        if (PAGE_BUTTONS.equals(page) && !(on && launcher != null)) page = null;
+        if (PAGE_BUTTONS.equals(page) && !(on && Prefs.instant(this) && launcher != null)) page = null;
         boolean buttonsPage = PAGE_BUTTONS.equals(page);
         appSide.setVisibility(buttonsPage ? View.GONE : View.VISIBLE);
         buttonsSideView.setVisibility(buttonsPage ? View.VISIBLE : View.GONE);
@@ -207,12 +208,66 @@ public class SettingsActivity extends Activity {
 
         row("launcher", "Launcher", launcher == null ? "Choose" : launcher, launcher == null,
                 new Runnable() { public void run() { chooseLauncher(target); } });
-        toggle("enabled", "Redirect Home button", on ? "On" : "Off", new Runnable() { public void run() {
+        if (!setUp) disabledRow("enabled", "Redirect Home button", "Off");
+        else toggle("enabled", "Redirect Home button", on ? "On" : "Off", new Runnable() { public void run() {
             Prefs.get(SettingsActivity.this).edit().putBoolean(Prefs.KEY_ENABLED, !on).apply();
             redirectChanged(target, !on);
-            FastHome.redirectChanged(SettingsActivity.this, !on);   // instant Home goes with it
+            FastHome.switched(SettingsActivity.this);   // instant Home goes with it
             build();
         }});
+
+        // Instant Home, always right under the redirect it's part of: On or Off; Set up when something
+        // is in the way (explained behind it); Paused if the helper was left running while the
+        // redirect is off (FastHome.switched), or greyed Off while the redirect is off.
+        boolean computerDone = a11y && bg && repair && logs && kept;
+        final String instant = computerDone && on ? FastHome.state(this) : FastHome.READY;
+        final boolean vpnBlocked = FastHome.VPN_BLOCKED.equals(instant);
+        // The helper runs but can't hold the remote: say so, instead of letting it look like it works.
+        final boolean instantOn = on && Prefs.instant(this);
+        final String held = instantOn ? FastHome.remoteState() : null;
+        if (FastHome.NO_COPY.equals(held)) {
+            row("instant", "Instant Home", "Unavailable", false, new Runnable() { public void run() {
+                TvSetup.dialog(SettingsActivity.this, "Instant Home",
+                        "This Fire TV doesn't let instant Home take hold of the remote, so it can't work here. "
+                                + "Home still goes to your launcher, with the short loading screen.\n\n"
+                                + "Please let us know your Fire TV model, so it can be looked into:\n"
+                                + FastHome.ISSUES, null, null);
+            }});
+        } else if (FastHome.HELD_ELSEWHERE.equals(held)) {
+            row("instant", "Instant Home", "Blocked", false, new Runnable() { public void run() {
+                TvSetup.dialog(SettingsActivity.this, "Instant Home",
+                        "Another app is holding the remote (for example a button remapper), so instant Home "
+                                + "can't. Home still goes to your launcher, with the short loading screen.\n\n"
+                                + "Remove or switch off that app, then restart your Fire TV.", null, null);
+            }});
+        } else if (!on && FastHome.paused(this)) {
+            row("instant", "Instant Home", "Paused", false, new Runnable() { public void run() {
+                TvSetup.dialog(SettingsActivity.this, "Instant Home",
+                        "Redirect Home button is off, so Home goes to Fire TV as usual.\n\n"
+                                + "Instant Home is still running in the background, because Home Redirect can't "
+                                + "start it again by itself on this TV (for example with an always-on VPN). "
+                                + "That way it's back straight away when you switch the redirect on.\n\n"
+                                + "Stop it to give the remote fully back to Fire TV. You'll then need to start "
+                                + "instant Home again after switching the redirect on, as after a restart.",
+                        "Stop instant Home", new Runnable() { public void run() {
+                            FastHome.stopPaused(SettingsActivity.this);
+                            build();
+                        }});
+            }});
+        } else if (!on || !computerDone) {
+            disabledRow("instant", "Instant Home", "Off");
+        } else if (instantOn && !FastHome.running() && !FastHome.READY.equals(instant)) {
+            // Needs the user: never started here, ADB debugging is off, or an always-on VPN.
+            row("instant", "Instant Home", "Set up", true, new Runnable() { public void run() {
+                if (vpnBlocked) alwaysOnChoices();
+                else FastHome.selected(SettingsActivity.this, rebuild);
+            }});
+        } else {
+            toggle("instant", "Instant Home", !instantOn ? "Off" : FastHome.running() ? "On"
+                    : FastHome.starting() ? "Starting\u2026" : "Not running", new Runnable() { public void run() {
+                instantHome(!instantOn);
+            }});
+        }
 
         // The launcher's own accessibility service (app switcher, dock and so on), if it has one.
         final ComponentName extra = Launchers.accessibilityService(this, target);
@@ -233,63 +288,25 @@ public class SettingsActivity extends Activity {
                 build();
             }});
         }
-        // Instant Home (part of the redirect). Normally it runs by itself and needs no row. With an
-        // always-on VPN it only runs if started another way: then it's a row here (On, or Set up
-        // while it isn't running, with the choices behind it). While the redirect is off: Paused if
-        // the helper was left running (FastHome.redirectChanged), otherwise greyed Off.
-        boolean computerDone = a11y && bg && repair && logs && kept;
-        final String instant = computerDone && on ? FastHome.state(this) : FastHome.READY;
-        final boolean vpnBlocked = FastHome.VPN_BLOCKED.equals(instant);
-        // The helper runs but can't hold the remote: say so, instead of letting it look like it works.
-        final String held = on ? FastHome.remoteState() : null;
-        if (FastHome.NO_COPY.equals(held)) {
-            row("instant", "Instant Home", "Unavailable", false, new Runnable() { public void run() {
-                TvSetup.dialog(SettingsActivity.this, "Instant Home",
-                        "This Fire TV doesn't let instant Home take hold of the remote, so it can't work here. "
-                                + "Home still goes to your launcher, with the short loading screen.\n\n"
-                                + "Please let us know your Fire TV model, so it can be looked into:\n"
-                                + FastHome.ISSUES, null, null);
-            }});
-        } else if (FastHome.HELD_ELSEWHERE.equals(held)) {
-            row("instant", "Instant Home", "Blocked", false, new Runnable() { public void run() {
-                TvSetup.dialog(SettingsActivity.this, "Instant Home",
-                        "Another app is holding the remote (for example a button remapper), so instant Home "
-                                + "can't. Home still goes to your launcher, with the short loading screen.\n\n"
-                                + "Remove or switch off that app, then restart your Fire TV.", null, null);
-            }});
-        } else if (vpnBlocked) {
-            // Always in this place (On, Set up, or greyed Off below), so the list doesn't jump about.
-            boolean running = FastHome.running();
-            row("instant", "Instant Home", running ? "On" : "Set up", !running, new Runnable() { public void run() {
-                alwaysOnChoices();
-            }});
-        } else if (!on && FastHome.paused(this)) {
-            row("instant", "Instant Home", "Paused", false, new Runnable() { public void run() {
-                TvSetup.dialog(SettingsActivity.this, "Instant Home",
-                        "Redirect Home button is off, so Home goes to Fire TV as usual.\n\n"
-                                + "Instant Home is still running in the background, because Home Redirect can't "
-                                + "start it again by itself on this TV (for example with an always-on VPN). "
-                                + "That way it's back straight away when you switch the redirect on.\n\n"
-                                + "Stop it to give the remote fully back to Fire TV. You'll then need to start "
-                                + "instant Home again after switching the redirect on, as after a restart.",
-                        "Stop instant Home", new Runnable() { public void run() {
-                            FastHome.stopPaused(SettingsActivity.this);
-                            build();
-                        }});
-            }});
-        } else if (!on && computerDone && TvSetup.alwaysOnVpn(this) != null) {
-            // Stays in its place, greyed out, while the redirect is off, so the list doesn't jump.
-            disabledRow("instant", "Instant Home", "Off");
-        }
-
         // The remote's preset app buttons (caught by instant Home) have a page of their own; greyed
-        // out while the redirect is off.
+        // out while either is off.
         if (launcher != null) {
             int changed = 0;
             for (int code : Buttons.ALL) if (buttonChoice(code) != null) changed++;
             String value = changed == 0 ? Buttons.NORMAL : changed + " changed";
-            if (on) row("page:" + PAGE_BUTTONS, "Preset app buttons", value, false, openPage(PAGE_BUTTONS));
+            if (instantOn) row("page:" + PAGE_BUTTONS, "Preset app buttons", value, false, openPage(PAGE_BUTTONS));
             else disabledRow("page:" + PAGE_BUTTONS, "Preset app buttons", value);
+        }
+
+        // Amazon's home plays a sound on Home; instant Home skips that screen, so it can play it instead.
+        if (setUp) {
+            final boolean sound = Prefs.homeSound(this);
+            if (!instantOn) disabledRow("homesound", "Home sound", "Off");
+            else toggle("homesound", "Home sound", sound ? "On" : "Off", new Runnable() { public void run() {
+                Prefs.get(SettingsActivity.this).edit().putBoolean(Prefs.KEY_HOME_SOUND, !sound).apply();
+                if (!sound) RedirectService.previewHomeSound();
+                build();
+            }});
         }
 
         // A waiting update stays here, where it can't be missed; the update settings have a page.
@@ -297,21 +314,15 @@ public class SettingsActivity extends Activity {
         if (update != null && Updates.enabled(this)) {
             row("update", "Update to " + update, "Update", true, new Runnable() { public void run() { showUpdate(); } });
         }
-        row("page:" + PAGE_UPDATES, "Updates", Updates.enabled(this) ? "On" : "Off", false,
+        if (!setUp) disabledRow("page:" + PAGE_UPDATES, "Updates", "Off");
+        else row("page:" + PAGE_UPDATES, "Updates", Updates.enabled(this) ? "On" : "Off", false,
                 openPage(PAGE_UPDATES));
 
-        // Setup: a single tick line once everything's done, so the screen fits without scrolling.
-        // Until then, one row and one short command for everything that needs a computer.
+        // Setup: until it's done, one row and one short command for everything that needs a computer.
+        // Once it is, only Undo setup, a little apart from the settings.
         boolean installOk = !Updates.enabled(this) || Updates.canInstall(this);
-        // Instant Home needs setting up once (SETUP, ADB_OFF). With an always-on VPN its row stays
-        // up with the other settings instead (see above).
-        boolean instantNeeds = FastHome.SETUP.equals(instant) || FastHome.ADB_OFF.equals(instant);
-        if (computerDone && installOk && !instantNeeds) {
-            list.addView(new View(this), new LinearLayout.LayoutParams(1, dp(14)));
-            setup("Setup complete", true, null, null);
-        } else {
-            header("Setup");
-        }
+        if (computerDone && installOk) list.addView(new View(this), new LinearLayout.LayoutParams(1, dp(14)));
+        else header("Setup");
         if (!computerDone) {
             row("setup:tv", "Set up on this TV", "Set up", true, new Runnable() { public void run() {
                 tvSetup().start();
@@ -324,7 +335,7 @@ public class SettingsActivity extends Activity {
         // before it did, and can be done with the remote.
         if (computerDone && !installOk) {
             Intent allow = Updates.allowIntent(this);
-            setup("Install updates", false, allow,
+            setup("Install updates", allow,
                     "Lets Home Redirect install its own updates. You'll still be asked to confirm each one."
                             + (allow == null ? "\n\nOn the remote, go to:\n" + Updates.FIRE_PATH
                             : Updates.fireTv()
@@ -332,9 +343,9 @@ public class SettingsActivity extends Activity {
                                     + "Home Redirect to switch it on."
                             : "\n\nSelect Fix and switch it on."));
         }
-        if (instantNeeds) {
-            row("setup:instant", "Instant Home", "Set up", true, new Runnable() { public void run() {
-                FastHome.selected(SettingsActivity.this, rebuild);
+        if (repair || logs || bg || kept) {             // something to take back
+            row("undo", "Undo setup", "Before uninstalling", false, new Runnable() { public void run() {
+                UndoSetup.selected(SettingsActivity.this);
             }});
         }
 
@@ -480,6 +491,7 @@ public class SettingsActivity extends Activity {
         super.onActivityResult(request, result, data);
         if (request == TvSetup.VPN_REQUEST) tvSetup().vpnAnswered(result == RESULT_OK);
         if (request == FastHome.VPN_REQUEST) FastHome.vpnAnswered(this, result == RESULT_OK);
+        if (request == UndoSetup.VPN_REQUEST) UndoSetup.vpnAnswered(this, result == RESULT_OK);
     }
 
     private void chooseLauncher(String current) {
@@ -582,6 +594,18 @@ public class SettingsActivity extends Activity {
             p.edit().putBoolean(Prefs.KEY_FEATURES_PAUSED, false).apply();
             Repair.set(this, svc, true);
         }
+    }
+
+    /**
+     * Instant Home on or off, with the redirect staying on: without it, Home goes through the short
+     * black screen, and the remote's app buttons do their normal thing.
+     */
+    private void instantHome(boolean on) {
+        Prefs.get(this).edit().putBoolean(Prefs.KEY_INSTANT, on).apply();
+        FastHome.switched(this);
+        if (!on) Toast.makeText(this, "Home still opens your launcher, with a short black screen. "
+                + "Preset app buttons need Instant Home, so they do their normal thing.", Toast.LENGTH_LONG).show();
+        build();
     }
 
     /**
@@ -714,6 +738,13 @@ public class SettingsActivity extends Activity {
                 "Home Redirect restarts by itself and finishes setting up.");
     }
 
+    void computerUndo() {
+        codeDialog("Undo setup with a computer",
+                "On a computer or phone on the same Wi-Fi, run these two commands:",
+                new String[]{"adb connect " + ipOrPlaceholder() + ":5555", UndoSetup.COMMAND},
+                "Home Redirect closes, then opens again when it's done.");
+    }
+
     /**
      * Instant Home with another app as the always-on VPN: Home Redirect can't start the helper
      * itself, so offer the two ways round it. 1: keep always-on and start it from another device
@@ -829,23 +860,8 @@ public class SettingsActivity extends Activity {
         t.setPadding(dp(18), dp(18), 0, dp(6));
     }
 
-    /**
-     * A setup step. Done: a plain, unselectable line with a green tick, so it reads as a
-     * confirmation rather than a setting. Not done: a selectable row that explains the fix.
-     */
-    private void setup(final String label, boolean ok, final Intent fix, final String note) {
-        if (ok) {
-            LinearLayout r = new LinearLayout(this);
-            r.setGravity(Gravity.CENTER_VERTICAL);
-            r.setPadding(dp(18), 0, dp(18), 0);
-            TextView l = text(r, label, 16, DIM, REGULAR);
-            l.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            l.setSingleLine(true);
-            l.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            text(r, "\u2713", 18, WORKING, MEDIUM);
-            list.addView(r, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(34)));
-            return;
-        }
+    /** A setup step that isn't done: a row that explains the fix. */
+    private void setup(final String label, final Intent fix, final String note) {
         row("setup:" + label, label, "Set up", true, new Runnable() { public void run() {
             boolean canFix = fix != null && fix.resolveActivity(getPackageManager()) != null;
             alert(label, note, canFix ? fix : null);

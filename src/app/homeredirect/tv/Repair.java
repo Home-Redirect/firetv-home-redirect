@@ -46,6 +46,11 @@ public class Repair extends BroadcastReceiver {
         return c.checkSelfPermission(PERMISSION) == PackageManager.PERMISSION_GRANTED;
     }
 
+    /** Set up at all: Auto-repair is allowed, or the service was switched on directly. Not after Undo setup. */
+    static boolean setUp(Context c) {
+        return allowed(c) || serviceOn(c);
+    }
+
     /** The accessibility services that are switched on, as written in the setting. */
     static List<String> enabled(Context c) {
         String on = Settings.Secure.getString(c.getContentResolver(),

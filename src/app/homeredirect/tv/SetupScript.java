@@ -14,7 +14,8 @@ import java.io.FileOutputStream;
  * Hands the setup script to ADB, so the command to type stays short:
  * adb shell "content read --uri content://app.homeredirect.tv/setup | sh"
  * The script only contains the setup commands shown in the README; nothing private.
- * /instant starts instant Home the same way (for TVs with an always-on VPN, see FastHome).
+ * /instant starts instant Home the same way (for TVs with an always-on VPN, see FastHome), and
+ * /undo takes setup back (see UndoSetup).
  */
 public class SetupScript extends ContentProvider {
     static final String COMMAND = "adb shell \"content read --uri content://app.homeredirect.tv/setup | sh\"";
@@ -44,11 +45,13 @@ public class SetupScript extends ContentProvider {
     public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
         String path = uri.getPath();
         boolean instant = "/instant".equals(path);   // instant Home, started from another device
-        if (!(instant || "/setup".equals(path)) || !"r".equals(mode)) throw new FileNotFoundException();
+        boolean undo = "/undo".equals(path);
+        if (!(instant || undo || "/setup".equals(path)) || !"r".equals(mode)) throw new FileNotFoundException();
         try {
-            File f = new File(getContext().getCacheDir(), instant ? "instant.sh" : "setup.sh");
+            File f = new File(getContext().getCacheDir(), instant ? "instant.sh" : undo ? "undo.sh" : "setup.sh");
             FileOutputStream out = new FileOutputStream(f);
-            String sh = instant ? FastHome.externalScript(getContext()) : script(getContext().getPackageName());
+            String sh = instant ? FastHome.externalScript(getContext())
+                    : undo ? UndoSetup.script(getContext()) : script(getContext().getPackageName());
             out.write(sh.getBytes("UTF-8"));
             out.close();
             return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY);

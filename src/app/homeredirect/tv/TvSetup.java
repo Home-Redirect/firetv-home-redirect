@@ -72,20 +72,16 @@ final class TvSetup {
         }
         hadVpn = otherVpn(activity);
         Log.i(TAG, "setup on this TV: VPN connected at start: " + hadVpn);
-        String vpn = hadVpn
-                ? "\n\nYou're using a VPN at the moment. It will be disconnected while setup runs, and "
-                        + "Home Redirect switches it back on afterwards (or opens it, so you can).\n"
-                : "";
+        // Short enough to fit on the screen with the buttons. Fire TV's own connection window opens
+        // with neither button highlighted, hence "press Down".
         dialog("Set up on this TV",
-                "Home Redirect will set itself up, the same way a computer would. It takes a few "
-                        + "seconds, and your TV will ask two questions:\n\n"
-                        + "1. Connection request. Home Redirect opens a private connection to the TV "
-                        + "itself. None of your internet traffic goes through it, and it closes as soon "
-                        + "as setup is done. Select OK.\n\n"
+                "This takes a few seconds. Your TV will ask two questions:\n\n"
+                        + "1. Connection request: press Down, then select OK. It's a private connection "
+                        + "to the TV itself. None of your internet traffic goes through it.\n\n"
                         + "2. Allow USB debugging? Tick Always allow from this computer, then select OK "
-                        + "(not Back). This is Home Redirect asking for the TV's permission."
-                        + vpn
-                        + "\n\nAfterwards, you can switch ADB debugging off again if you like.",
+                        + "(not Back)."
+                        + (hadVpn ? "\n\nYour VPN disconnects while setup runs, then comes back on (or opens, "
+                                + "so you can connect it)." : ""),
                 "Start", new Runnable() { @Override public void run() { askForVpn(); } });
     }
 
@@ -232,7 +228,7 @@ final class TvSetup {
         List<String> commands = new ArrayList<String>();
         if (hadVpn) commands.add("appops query-op ACTIVATE_VPN allow");   // which VPN app to switch back on
         commands.add(script(activity.getPackageName()));
-        commands.add(FastHome.script(activity, true));   // instant Home, while the connection is up
+        if (Prefs.instant(activity)) commands.add(FastHome.script(activity, true));   // instant Home, while the connection is up
         boolean started = AdbVpnService.run(activity, commands, new AdbVpnService.Callback() {
             @Override public void done(List<String> outputs, String error) { finished(outputs, error); }
         });

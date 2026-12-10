@@ -29,8 +29,8 @@ import app.homeredirect.tv.adb.AdbVpnService;
  * goes on to Fire OS (the quick menu). Holding Back for 10 seconds stops it and switches the
  * redirect off, until the user switches it on again (the way out if the helper ever misbehaves).
  * <p>
- * It's part of the redirect, not a separate setting: while Redirect Home button is on, the helper
- * runs whenever it can. Only shell can run it, so it's started through the TV's own ADB
+ * It's part of the redirect: while Redirect Home button is on, the helper runs whenever it can,
+ * unless the user switched Instant Home off (Prefs.instant). Only shell can run it, so it's started through the TV's own ADB
  * (adb/AdbVpnService), like Set up on this TV (which starts it the first time). It keeps running
  * until the TV restarts; then this starts it again as soon as possible (when the redirect service
  * connects, at boot, or when the app opens). Until it's running, and whenever it can't run, the
@@ -41,10 +41,10 @@ final class FastHome {
     static final int VPN_REQUEST = 44;
     private static final String TAG = RedirectService.TAG;
     private static final int PORT = 47811;              // native/homekeyd.c
-    private static final String DIR = "/data/local/tmp/homeredirect";
+    static final String DIR = "/data/local/tmp/homeredirect";
     private static final String KEY_WORKED = "fast_home_worked";       // it started at least once
     /**
-     * Paused: the redirect is off, but the helper was left running (passing every Home press on to
+     * Paused: the redirect (or just Instant Home) is off, but the helper was left running (passing every Home press on to
      * Fire OS) because Home Redirect couldn't start it again by itself, as with an always-on VPN.
      * Switching the redirect back on then brings instant Home straight back, with no setup.
      */
@@ -78,6 +78,9 @@ final class FastHome {
 
     static boolean running() { return connected; }
 
+    /** The helper is being started right now. */
+    static boolean starting() { synchronized (lock) { return starting; } }
+
     /** What the helper said about the remote: "ok ...", "notfound ...", "nocopy ...", "busy ..."; null if not connected. */
     private static volatile String remote;
     static final String NO_COPY = "nocopy", HELD_ELSEWHERE = "busy";
@@ -93,14 +96,14 @@ final class FastHome {
 
     private static double sinceBoot() { return SystemClock.elapsedRealtime() / 1000.0; }
 
-    /** Instant Home runs whenever the redirect is on (and stays connected while paused). */
+    /** Instant Home runs whenever it's switched on (and stays connected while paused). */
     private static boolean wanted(Context c) {
-        return Prefs.enabled(c) || Prefs.get(c).getBoolean(KEY_PAUSED, false);
+        return Prefs.instant(c) || Prefs.get(c).getBoolean(KEY_PAUSED, false);
     }
 
     /** The redirect is off but the helper is still running, passing Home on to Fire OS. */
     static boolean paused(Context c) {
-        return connected && !Prefs.enabled(c) && Prefs.get(c).getBoolean(KEY_PAUSED, false);
+        return connected && !Prefs.instant(c) && Prefs.get(c).getBoolean(KEY_PAUSED, false);
     }
 
     /** The paused helper is gone (stopped, or the TV restarted): nothing is left to resume. */
@@ -114,7 +117,7 @@ final class FastHome {
     /** From the settings: stop a paused helper, giving the remote fully back to Fire OS. */
     static void stopPaused(Context c) {
         unpause(c, "stopped by the user");
-        if (!Prefs.enabled(c)) stop(c, "stopped while paused");
+        if (!Prefs.instant(c)) stop(c, "stopped while paused");
     }
 
     private static void changed() {
@@ -224,36 +227,36 @@ final class FastHome {
         replaceOld = true;
         ensure(c, "app updated");
         int v = helperVersion;                          // already connected to an old one
-        if (connected && v > 0 && v < SWAPS_ITSELF && Prefs.enabled(c) && READY.equals(state(c)) && claim()) {
+        if (connected && v > 0 && v < SWAPS_ITSELF && Prefs.instant(c) && READY.equals(state(c)) && claim()) {
             updateAsked = true;
             replaceOld = false;
             start(c.getApplicationContext(), false, "app updated", null);
         }
     }
 
-    /** Redirect Home button was switched on or off in the settings. */
-    static void redirectChanged(Context c, boolean on) {
-        if (!on) {
+    /** Redirect Home button or Instant Home was switched on or off in the settings (already saved). */
+    static void switched(Context c) {
+        if (!Prefs.instant(c)) {
             // Without an always-on VPN (and so on) it starts again by itself when switched back on,
             // so stop it. Otherwise it couldn't, so keep it running and only pass Home on.
             if (connected && !READY.equals(state(c))) {
                 Prefs.get(c).edit().putBoolean(KEY_PAUSED, true).apply();
-                Log.i(TAG, "instant Home: paused (redirect switched off; it can't start again by itself: "
+                Log.i(TAG, "instant Home: paused (switched off; it can't start again by itself: "
                         + state(c) + "), Home goes to Fire OS");
                 changed();
             } else {
-                unpause(c, "redirect switched off");
-                stop(c, "redirect switched off");
+                unpause(c, "switched off");
+                stop(c, "switched off");
             }
             return;
         }
         if (Prefs.get(c).getBoolean(KEY_PAUSED, false)) {
             Prefs.get(c).edit().putBoolean(KEY_PAUSED, false).apply();
-            Log.i(TAG, "instant Home: resumed (redirect switched on)" + (connected ? "" : ", but the helper isn't running"));
+            Log.i(TAG, "instant Home: resumed (switched on)" + (connected ? "" : ", but the helper isn't running"));
         }
-        ensure(c, "redirect switched on");
+        ensure(c, "switched on");
         if (!READY.equals(state(c)) || !claim()) return;
-        start(c.getApplicationContext(), true, "redirect switched on", null);
+        start(c.getApplicationContext(), true, "switched on", null);
     }
 
     /** Set up on this TV started the helper. */
@@ -281,7 +284,7 @@ final class FastHome {
             synchronized (lock) { c = app; }
             if (!wanted(c)) { idle(0); continue; }
             if (connect(c)) { idle(300); continue; }   // returns when the connection ends
-            if (!Prefs.enabled(c)) { unpause(c, "the helper isn't running"); continue; }   // paused: never start it
+            if (!Prefs.instant(c)) { unpause(c, "the helper isn't running"); continue; }   // paused: never start it
             String reason;
             synchronized (lock) {
                 if (starting) { idleLocked(500); continue; }
@@ -326,7 +329,7 @@ final class FastHome {
      * if the app was just updated and can run it.
      */
     private static void updateHelper(Context c, int version, OutputStream out) throws java.io.IOException {
-        if (updateAsked || !Prefs.enabled(c)) return;
+        if (updateAsked || !Prefs.instant(c)) return;
         if (version >= SWAPS_ITSELF) {
             updateAsked = true;
             replaceOld = false;
@@ -372,14 +375,14 @@ final class FastHome {
                 } else if (line.equals("HOME")) {
                     // Answer first: the helper hands the press to Fire OS if we don't, or say NO.
                     // Paused (redirect off): always NO, so Home goes to Fire OS as usual.
-                    boolean ok = Prefs.enabled(c) && RedirectService.takeHomeFromHelper();
+                    boolean ok = Prefs.instant(c) && RedirectService.takeHomeFromHelper();
                     out.write((ok ? "OK\n" : "NO\n").getBytes("UTF-8"));
                     out.flush();
                 } else if (line.startsWith("KEY ")) {
                     // One of the remote's app buttons: what the user chose for it, or NO to leave it
                     // to Fire OS. Paused (redirect off): always NO, like Home.
                     boolean ok = false;
-                    if (Prefs.enabled(c)) {
+                    if (Prefs.instant(c)) {
                         try {
                             int code = Integer.parseInt(line.substring(4).trim());
                             ok = Buttons.known(code) && RedirectService.takeButtonFromHelper(code);
@@ -419,7 +422,7 @@ final class FastHome {
         if (released) {
             unpause(c, "Back held for 10 seconds");
             releasedByBack(c);
-        } else if (!Prefs.enabled(c)) {
+        } else if (!Prefs.instant(c)) {
             unpause(c, "the helper stopped");
         } else {
             synchronized (lock) {
@@ -576,8 +579,15 @@ final class FastHome {
      * where Home Redirect can't start it itself (an always-on VPN). Only while the redirect is on.
      */
     static String externalScript(Context c) {
+        // Not set up, or set up and undone: a server running this every minute mustn't bring it back.
+        if (!Repair.setUp(c)) {
+            return "echo 'Home Redirect is not set up on this TV. Open it there first.'\n";
+        }
         if (!Prefs.enabled(c)) {
             return "echo 'Redirect Home button is off in Home Redirect. Switch it on first.'\n";
+        }
+        if (!Prefs.instant(c)) {
+            return "echo 'Instant Home is off in Home Redirect. Switch it on first.'\n";
         }
         // Running isn't enough: wait (up to 3 s) for the helper to say whether it holds the remote.
         String report = "i=0; while [ $i -lt 30 ]; do S=$(cat state 2>/dev/null); "
@@ -630,19 +640,16 @@ final class FastHome {
                     "Open Settings", new Runnable() { @Override public void run() { TvSetup.openDeveloperOptions(a); } });
             return;
         }
-        String vpnNote = TvSetup.otherVpn(a)
-                ? "\n\nYour VPN is disconnected for a moment each time the helper starts (after the TV restarts), "
-                        + "and Home Redirect switches it back on."
-                : "";
         TvSetup.dialog(a, "Instant Home",
-                "Makes the Home button open your launcher straight away, with no black screen. Holding Home "
-                        + "still opens Fire TV's quick menu.\n\n"
-                        + "It runs a small helper on your TV, started through the same brief, private connection "
-                        + "as Set up on this TV. After the TV restarts it starts again by itself; until then, Home "
-                        + "works the usual way. If you ever need to, hold Back for 10 seconds: that switches "
-                        + "Redirect Home button off until you switch it on again.\n\n"
-                        + "If your TV asks for a Connection request or \"Allow USB debugging?\", select OK "
-                        + "(and tick Always allow)." + vpnNote,
+                "Home opens your launcher straight away, with no black screen. Holding Home still opens "
+                        + "Fire TV's quick menu.\n\n"
+                        + "If your TV asks:\n"
+                        + "1. Connection request: press Down, then select OK.\n"
+                        + "2. Allow USB debugging? Tick Always allow from this computer, then select OK "
+                        + "(not Back).\n\n"
+                        + "If you ever need to switch it off quickly, hold Back for 10 seconds."
+                        + (TvSetup.otherVpn(a) ? "\n\nYour VPN disconnects for a moment now and after each "
+                                + "restart, then comes back on." : ""),
                 "Set up", new Runnable() { @Override public void run() { askForVpn(a, refresh); } });
     }
 
