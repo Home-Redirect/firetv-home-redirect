@@ -195,6 +195,7 @@ It should work on any Fire OS 7 or 8 device. Amazon may change Fire OS in ways t
 | Fire TV Stick (3rd gen) | 7 | Works | User report |
 | Fire TV Stick Lite | 7 | Works | User report |
 | Fire TV Cube (3rd gen) | 7 | Works (2.0.2 and later) | User report ([#1](../../issues/1)) |
+| Amazon Fire TV 4-Series (55") | 7 | Works | User report |
 
 Launchers tested by the developer: Monet, Projectivy, FLauncher and Plume.
 
