@@ -2,7 +2,7 @@
 
 Make the Home button on a Fire TV open **your** launcher (Monet, Projectivy, FLauncher, or any other) instead of Amazon's home screen. No root needed.
 
-[![Latest release](https://img.shields.io/github/v/release/Home-Redirect/firetv-home-redirect?label=latest%20release)](https://github.com/Home-Redirect/firetv-home-redirect/releases/latest) [![Support on Ko-fi](https://img.shields.io/badge/support%20the%20project-Ko--fi-FF5E5B)](https://ko-fi.com/homeredirect)
+[![Latest release](https://img.shields.io/github/v/release/Home-Redirect/firetv-home-redirect?label=latest%20release)](https://github.com/Home-Redirect/firetv-home-redirect/releases/latest) [![Support on Ko-fi](https://img.shields.io/badge/Ko--fi-support%20the%20project-555555?labelColor=FF5E5B&logo=ko-fi&logoColor=white)](https://ko-fi.com/homeredirect)
 
 **[Download the latest APK](https://github.com/Home-Redirect/firetv-home-redirect/releases/latest/download/home-redirect.apk)** · [What's new](https://github.com/Home-Redirect/firetv-home-redirect/releases/latest) · On your Fire TV: Downloader code **7857609**
 
