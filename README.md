@@ -1,6 +1,6 @@
 # Home Redirect
 
-Make the Home button on a Fire TV open **your** launcher (Monet, Projectivy, FLauncher, or any other) instead of Amazon's home screen. No root needed.
+Make the Home button on a Fire TV open **your** launcher (Monet, Projectivy, FLauncher, or any other) instead of Amazon's home screen. No root or computer needed.
 
 [![Latest release](https://img.shields.io/github/v/release/Home-Redirect/firetv-home-redirect?label=latest%20release)](https://github.com/Home-Redirect/firetv-home-redirect/releases/latest) [![Support on Ko-fi](https://img.shields.io/badge/Ko--fi-support%20the%20project-555555?labelColor=FF5E5B&logo=ko-fi&logoColor=white)](https://ko-fi.com/homeredirect)
 
