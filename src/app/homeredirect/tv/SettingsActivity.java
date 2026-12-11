@@ -49,18 +49,30 @@ public class SettingsActivity extends Activity {
     private static final Typeface REGULAR = Typeface.create("sans-serif", Typeface.NORMAL);
     private static final Typeface MEDIUM = Typeface.create("sans-serif-medium", Typeface.NORMAL);
 
+    private static final int ROW_HEIGHT = 37;       // the main list's ten rows just fit without scrolling
+
     private LinearLayout list;
     private LinearLayout doneBar;                   // holds Done, pinned under the list
     private LinearLayout rows;                      // where row() adds to
     private String focusKey;
+    private boolean building;                       // rows are being replaced: the highlight moves by itself
     private ScrollView scroll;
     // Which page is showing: the main list (null) or one of the pages a row opens.
     private static final String PAGE_BUTTONS = "buttons", PAGE_UPDATES = "updates";
     private String page;
     private View appSide, buttonsSideView;          // left of the list: the app, or the remote's buttons
     private ButtonsDiagram diagram;
+    private Dance dance;                            // over the app icon, see there
     private boolean checkingNow;                  // a Check now is in progress
     private TvSetup tvSetup;                        // "Set up on this TV"
+    // The redirect service takes a moment to start. Until then it's "Starting", after that "Not working".
+    private static final long SERVICE_WAIT = 8000;
+    private final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+    private long serviceWaitUntil;                  // uptime
+    private boolean switchOn;                       // switch the service on at the next build, not at every one
+    private boolean serviceRan;                     // it was running at the last build
+    private boolean couldRepair;                    // Auto-repair was allowed the last time we looked
+    private boolean switchedBackOn;                 // say so once the service is really running
 
     @Override
     protected void onCreate(Bundle b) {
@@ -100,7 +112,14 @@ public class SettingsActivity extends Activity {
         icon.setClipToOutline(true);
         icon.setBackground(round(Color.BLACK, 26));
         icon.setElevation(dp(10));
-        side.addView(icon, new LinearLayout.LayoutParams(dp(150), dp(150)));
+        android.widget.FrameLayout logo = new android.widget.FrameLayout(this);
+        logo.addView(icon);
+        dance = new Dance(this, dp(26));
+        dance.setElevation(dp(10));
+        logo.addView(dance);
+        logo.setClipChildren(false);                    // the icon's shadow
+        side.setClipChildren(false);
+        side.addView(logo, new LinearLayout.LayoutParams(dp(150), dp(150)));
         TextView name = text(side, getString(R.string.app_name), 24, TEXT, MEDIUM);
         name.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
@@ -119,7 +138,7 @@ public class SettingsActivity extends Activity {
         list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
         list.setGravity(Gravity.CENTER_VERTICAL);
-        list.setPadding(dp(40), dp(12), dp(4), dp(12));
+        list.setPadding(dp(40), dp(8), dp(4), dp(8));
         // Scrolls with the remote when the rows don't all fit; centred when they do.
         scroll = new ScrollView(this);
         scroll.setFillViewport(true);
@@ -147,6 +166,7 @@ public class SettingsActivity extends Activity {
         TvSetup.reconnectVpn(this);                 // after Set up on this TV, if it disconnected a VPN
         FastHome.setListener(rebuild);
         FastHome.ensure(this, "app opened");
+        waitForService();
         build();
         if (Updates.dueForCheck(this)) {
             new Thread(new Runnable() { @Override public void run() {
@@ -165,6 +185,8 @@ public class SettingsActivity extends Activity {
     @Override
     protected void onPause() {
         FastHome.setListener(null);
+        main.removeCallbacks(rebuild);
+        dance.stop();
         super.onPause();
     }
 
@@ -173,7 +195,24 @@ public class SettingsActivity extends Activity {
         if (!isFinishing() && !isDestroyed()) build();
     }};
 
+    /** Give the redirect service time to start, then look again (if it starts sooner, it says so itself). */
+    private void waitForService() {
+        switchOn = true;
+        if (!RedirectService.isRunning()) startWait();
+    }
+
+    private void startWait() {
+        serviceWaitUntil = android.os.SystemClock.uptimeMillis() + SERVICE_WAIT;
+        main.removeCallbacks(rebuild);
+        main.postDelayed(rebuild, SERVICE_WAIT + 100);
+    }
+
     private void build() {
+        building = true;
+        try { buildRows(); } finally { building = false; }
+    }
+
+    private void buildRows() {
         list.removeAllViews();
         rows = list;
         autoPickLauncher();
@@ -186,10 +225,21 @@ public class SettingsActivity extends Activity {
 
         // Switch the redirect service back on by itself if it was turned off (needs Auto-repair).
         boolean wasOn = Repair.serviceOn(this);
-        boolean a11y = Repair.ensureServiceOn(this);
-        Repair.ensureLauncherServiceOn(this);
-        if (a11y && !wasOn) Toast.makeText(this, "Redirect service switched back on", Toast.LENGTH_SHORT).show();
+        // Once each time the screen opens: if the TV takes it off again, say so instead of fighting it.
         boolean repair = Repair.allowed(this);
+        if (repair && !couldRepair) waitForService();   // just set up
+        couldRepair = repair;
+        boolean a11y = switchOn ? Repair.ensureServiceOn(this) : wasOn;
+        switchOn = false;
+        Repair.ensureLauncherServiceOn(this);
+        if (a11y && !wasOn) switchedBackOn = true;
+        final boolean serviceRuns = RedirectService.isRunning();
+        if (serviceRan && !serviceRuns) startWait();    // it may just be restarting
+        serviceRan = serviceRuns;
+        if (switchedBackOn && serviceRuns) {
+            switchedBackOn = false;
+            Toast.makeText(this, "Redirect service switched back on", Toast.LENGTH_SHORT).show();
+        }
         boolean bg = Settings.canDrawOverlays(this);
         boolean logs = checkSelfPermission("android.permission.READ_LOGS") == PackageManager.PERMISSION_GRANTED;
         boolean kept = pm != null && pm.isIgnoringBatteryOptimizations(pkg);
@@ -219,19 +269,33 @@ public class SettingsActivity extends Activity {
         // Instant Home, always right under the redirect it's part of: On or Off; Set up when something
         // is in the way (explained behind it); Paused if the helper was left running while the
         // redirect is off (FastHome.switched), or greyed Off while the redirect is off.
-        boolean computerDone = a11y && bg && repair && logs && kept;
+        boolean computerDone = bg && repair && logs && kept;   // the service itself: see serviceRuns
         final String instant = computerDone && on ? FastHome.state(this) : FastHome.READY;
         final boolean vpnBlocked = FastHome.VPN_BLOCKED.equals(instant);
         // The helper runs but can't hold the remote: say so, instead of letting it look like it works.
         final boolean instantOn = on && Prefs.instant(this);
         final String held = instantOn ? FastHome.remoteState() : null;
-        if (FastHome.NO_COPY.equals(held)) {
+        if (instantOn && computerDone && !serviceRuns) {
+            // The helper asks the redirect service to open the launcher, so without it Home goes to
+            // Fire OS, even with the helper connected.
+            boolean wait = android.os.SystemClock.uptimeMillis() < serviceWaitUntil;
+            row("instant", "Instant Home", wait ? "Starting\u2026" : "Not working", !wait, new Runnable() { public void run() {
+                TvSetup.dialog(SettingsActivity.this, "Instant Home",
+                        "Home Redirect's accessibility service isn't running, so Home goes to Amazon's home screen.\n\n"
+                                + "Try again, or restart your Fire TV and open Home Redirect. If it still isn't "
+                                + "working, please let us know: select Report a problem in Home Redirect.",
+                        "Try again", new Runnable() { public void run() {
+                            waitForService();
+                            build();
+                        }});
+            }});
+        } else if (FastHome.NO_COPY.equals(held)) {
             row("instant", "Instant Home", "Unavailable", false, new Runnable() { public void run() {
                 TvSetup.dialog(SettingsActivity.this, "Instant Home",
                         "This Fire TV doesn't let instant Home take hold of the remote, so it can't work here. "
                                 + "Home still goes to your launcher, with the short loading screen.\n\n"
-                                + "Please let us know your Fire TV model, so it can be looked into:\n"
-                                + FastHome.ISSUES, null, null);
+                                + "Please let us know, so it can be looked into: select Report a problem in "
+                                + "Home Redirect.", null, null);
             }});
         } else if (FastHome.HELD_ELSEWHERE.equals(held)) {
             row("instant", "Instant Home", "Blocked", false, new Runnable() { public void run() {
@@ -298,10 +362,10 @@ public class SettingsActivity extends Activity {
             else disabledRow("page:" + PAGE_BUTTONS, "Preset app buttons", value);
         }
 
-        // Amazon's home plays a sound on Home; instant Home skips that screen, so it can play it instead.
+        // Amazon's home plays a sound on Home, which goes missing when Home goes to another launcher.
         if (setUp) {
             final boolean sound = Prefs.homeSound(this);
-            if (!instantOn) disabledRow("homesound", "Home sound", "Off");
+            if (!on) disabledRow("homesound", "Home sound", "Off");
             else toggle("homesound", "Home sound", sound ? "On" : "Off", new Runnable() { public void run() {
                 Prefs.get(SettingsActivity.this).edit().putBoolean(Prefs.KEY_HOME_SOUND, !sound).apply();
                 if (!sound) RedirectService.previewHomeSound();
@@ -319,10 +383,9 @@ public class SettingsActivity extends Activity {
                 openPage(PAGE_UPDATES));
 
         // Setup: until it's done, one row and one short command for everything that needs a computer.
-        // Once it is, only Undo setup, a little apart from the settings.
+        // Once it is, only Undo setup.
         boolean installOk = !Updates.enabled(this) || Updates.canInstall(this);
-        if (computerDone && installOk) list.addView(new View(this), new LinearLayout.LayoutParams(1, dp(14)));
-        else header("Setup");
+        if (!computerDone || !installOk) header("Setup");
         if (!computerDone) {
             row("setup:tv", "Set up on this TV", "Set up", true, new Runnable() { public void run() {
                 tvSetup().start();
@@ -348,6 +411,14 @@ public class SettingsActivity extends Activity {
                 UndoSetup.selected(SettingsActivity.this);
             }});
         }
+        // Always there: it's needed most when setup or instant Home doesn't work.
+        row("report", "Report a problem", "", false, new Runnable() { public void run() {
+            Report.show(SettingsActivity.this);
+        }});
+        // Last of all, and not before Home Redirect is set up: nobody should be asked before it works.
+        if (computerDone) {
+            row("tip", "Support the project", "Ko-fi", false, new Runnable() { public void run() { tip(); } });
+        }
 
         doneRow();
     }
@@ -359,6 +430,7 @@ public class SettingsActivity extends Activity {
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
         int code = e.getKeyCode();
+        if (page == null && dance.key(e)) return true;
         if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0
                 && (code == KeyEvent.KEYCODE_DPAD_DOWN || code == KeyEvent.KEYCODE_DPAD_UP)) {
             View now = getCurrentFocus();
@@ -401,9 +473,28 @@ public class SettingsActivity extends Activity {
                 return;
             }
             Toast.makeText(SettingsActivity.this, "Settings saved", Toast.LENGTH_SHORT).show();
+            openLauncher();
             finish();
         }});
         rows = list;
+    }
+
+    /**
+     * Done goes home, like the Home button: straight to the launcher, so Amazon's home (often what's
+     * behind this screen) doesn't show first. Not while the redirect is off or isn't set up.
+     */
+    private void openLauncher() {
+        if (!Repair.setUp(this) || !Prefs.enabled(this)) return;
+        Intent i = Launchers.openIntent(this, Prefs.target(this));
+        if (i == null) return;
+        i.setFlags(i.getFlags() & ~Intent.FLAG_ACTIVITY_NO_ANIMATION);
+        try {
+            startActivity(i, android.app.ActivityOptions.makeCustomAnimation(this,
+                    android.R.anim.fade_in, android.R.anim.fade_out).toBundle());
+            android.util.Log.i(RedirectService.TAG, "opening launcher (Done)");
+        } catch (Exception e) {
+            android.util.Log.w(RedirectService.TAG, "could not open launcher", e);
+        }
     }
 
     // ================================================================== pages
@@ -469,6 +560,7 @@ public class SettingsActivity extends Activity {
                 : Buttons.LAUNCHER.equals(choice) ? launcher
                 : Buttons.SCREENSAVER.equals(choice) ? Buttons.SCREENSAVER_NAME
                 : Buttons.AMAZON_HOME.equals(choice) ? Buttons.AMAZON_HOME_NAME
+                : Buttons.SMART_HOME.equals(choice) ? Buttons.SMART_HOME_NAME
                 : Launchers.label(this, choice).toString();
     }
 
@@ -525,22 +617,35 @@ public class SettingsActivity extends Activity {
     private void chooseButton(final int code, final String launcherPkg, String current) {
         final List<String> apps = Launchers.apps(this);
         apps.remove(launcherPkg);
-        apps.add(0, null);                              // null: its normal thing
-        apps.add(1, Buttons.LAUNCHER);
-        apps.add(2, Buttons.SCREENSAVER);
-        if (Launchers.builtInHome(this) != null) apps.add(3, Buttons.AMAZON_HOME);
-        String[] names = new String[apps.size()];
+        // First the choices that aren't just apps, and the Appstore, which people asked for.
+        final List<String> first = new ArrayList<>();
+        first.add(null);                                // null: its normal thing
+        first.add(Buttons.LAUNCHER);
+        first.add(Buttons.SCREENSAVER);
+        Intent amazonHome = Launchers.builtInHome(this);
+        if (amazonHome != null) first.add(Buttons.AMAZON_HOME);
+        if (apps.remove(Launchers.APPSTORE)) first.add(Launchers.APPSTORE);
+        if (Launchers.smartHomeCard(this) != null) first.add(Buttons.SMART_HOME);
+        apps.addAll(0, first);
+        CharSequence[] names = new CharSequence[apps.size()];
+        String[] pkgs = new String[names.length];
         int checked = 0;
         for (int i = 0; i < names.length; i++) {
             String p = apps.get(i);
+            pkgs[i] = Buttons.LAUNCHER.equals(p) ? launcherPkg
+                    : Buttons.SMART_HOME.equals(p) ? Launchers.SMART_HOME_APP
+                    : p;
             names[i] = p == null ? "Default (" + Buttons.normalMeaning(code) + ")"
                     : Buttons.LAUNCHER.equals(p) ? Launchers.label(this, launcherPkg) + " (your launcher)"
                     : Buttons.SCREENSAVER.equals(p) ? Buttons.SCREENSAVER_NAME
                     : Buttons.AMAZON_HOME.equals(p) ? Buttons.AMAZON_HOME_NAME
+                    : Buttons.SMART_HOME.equals(p) ? Buttons.SMART_HOME_NAME
                     : Launchers.label(this, p).toString();
             if (p == null ? current == null : p.equals(current)) checked = i;
         }
-        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        AppIcons icons = new AppIcons(this, pkgs);
+        for (int i = 0; i < names.length; i++) names[i] = icons.beside(i, names[i].toString());
+        AlertDialog list = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle(Buttons.name(code) + " opens")
                 .setSingleChoiceItems(names, checked, new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int which) {
@@ -568,6 +673,7 @@ public class SettingsActivity extends Activity {
                     }
                 })
                 .show();
+        icons.load(list);
     }
 
     /**
@@ -827,6 +933,26 @@ public class SettingsActivity extends Activity {
                 .show();
     }
 
+    /** The Ko-fi page, as a code to scan with a phone. */
+    private void tip() {
+        LinearLayout v = new LinearLayout(this);
+        v.setGravity(Gravity.CENTER_VERTICAL);
+        v.setPadding(dp(24), dp(12), dp(24), dp(4));
+        v.addView(QrCode.tip(this), new LinearLayout.LayoutParams(dp(185), dp(185)));
+        LinearLayout words = new LinearLayout(this);
+        words.setOrientation(LinearLayout.VERTICAL);
+        words.setPadding(dp(24), 0, 0, 0);
+        text(words, "Home Redirect is free and always will be. If you like the app and would like to say "
+                + "thanks, scan this with your phone to leave a small tip on Ko-fi. It's never expected, "
+                + "but always appreciated.", 15, TEXT, REGULAR);
+        text(words, QrCode.TIP, 15, DIM, MEDIUM).setPadding(0, dp(14), 0, 0);
+        v.addView(words, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Support the project").setView(v)
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
     /** This Fire TV's address on the home network, for the adb connect command. */
     private static String ipAddress() {
         try {
@@ -868,19 +994,9 @@ public class SettingsActivity extends Activity {
         }});
     }
 
-    /**
-     * One Apple TV-style row: label on the left, value on the right. Highlighted, it becomes a
-     * white rounded bar with dark text and a soft shadow, without changing size.
-     */
-    private void row(String key, String label, String value, boolean attention, Runnable action) {
-        row(key, label, value, attention, action, false);
-    }
-
-    /**
-     * An On/Off row: left and right switch it too, like Select.
-     */
+    /** An On/Off row. Select switches it; not left and right, which are too easy to press by accident. */
     private void toggle(String key, String label, String value, Runnable action) {
-        row(key, label, value, false, action, true);
+        row(key, label, value, false, action);
     }
 
     /**
@@ -899,14 +1015,17 @@ public class SettingsActivity extends Activity {
         TextView v = text(r, value, 16, GREY, REGULAR);
         v.setSingleLine(true);
         v.setPadding(dp(12), 0, 0, 0);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
-        lp.topMargin = dp(3);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ROW_HEIGHT));
+        lp.topMargin = dp(2);
         rows.addView(r, lp);
         if (key.equals(focusKey)) focusKey = null;   // can't be highlighted: let the next row take it
     }
 
-    private void row(final String key, String label, final String value, boolean attention, final Runnable action,
-                     final boolean sideways) {
+    /**
+     * One Apple TV-style row: label on the left, value on the right. Highlighted, it becomes a
+     * white rounded bar with dark text and a soft shadow, without changing size.
+     */
+    private void row(final String key, String label, final String value, boolean attention, final Runnable action) {
         LinearLayout r = new LinearLayout(this);
         r.setBaselineAligned(false);   // centre label and value instead of lining up baselines
         r.setGravity(Gravity.CENTER_VERTICAL);
@@ -924,6 +1043,7 @@ public class SettingsActivity extends Activity {
         final GradientDrawable lit = round(Color.WHITE, 10);
         r.setOnFocusChangeListener(new View.OnFocusChangeListener() {
             @Override public void onFocusChange(View view, boolean has) {
+                if (has && !building) focusKey = key;   // a rebuild keeps the highlight where it is
                 view.setBackground(has ? lit : null);
                 view.setElevation(has ? dp(8) : 0);
                 l.setTextColor(has ? FOCUS_TEXT : TEXT);
@@ -934,25 +1054,12 @@ public class SettingsActivity extends Activity {
                         ? Buttons.number(Integer.parseInt(key.substring(7))) : 0);
             }
         });
-        if (sideways) {
-            r.setOnKeyListener(new View.OnKeyListener() {
-                @Override public boolean onKey(View view, int code, KeyEvent e) {
-                    if (code != KeyEvent.KEYCODE_DPAD_LEFT && code != KeyEvent.KEYCODE_DPAD_RIGHT) return false;
-                    // One switch per press: holding the button doesn't flip it back and forth.
-                    if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
-                        focusKey = key;
-                        if (action != null) action.run();
-                    }
-                    return true;
-                }
-            });
-        }
         r.setOnClickListener(new View.OnClickListener() { public void onClick(View view) {
             focusKey = key;
             if (action != null) action.run();
         }});
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
-        lp.topMargin = dp(3);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ROW_HEIGHT));
+        lp.topMargin = dp(2);
         rows.addView(r, lp);
         if (focusKey == null) focusKey = key;        // start on the first row
         if (key.equals(focusKey)) r.requestFocus();

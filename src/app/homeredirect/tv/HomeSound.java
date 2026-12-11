@@ -10,7 +10,7 @@ import android.util.Log;
 
 /**
  * Home sound (off unless switched on): Amazon's home screen plays a short sound when Home is pressed,
- * which goes missing with instant Home, because that screen never opens. This plays the same one,
+ * which goes missing when Home goes to another launcher. This plays the same one,
  * read from Amazon's own app on the TV (it isn't part of Home Redirect), or Fire OS's standard
  * click if it isn't there. Loaded ahead, so it doesn't hold Home up. Main thread only.
  */

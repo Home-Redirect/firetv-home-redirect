@@ -20,12 +20,12 @@ final class LoaderView extends View {
     private static final float WALL = 0.70f;     // wall position, in half-widths
     private static final float FLOOR = 0.60f;    // floor depth below the eaves, in half-widths
     private static final float GAP = 0.10f;      // gap between the two floors
-    private static final float STROKE = 0.046f;
+    static final float STROKE = 0.046f;
     private static final float OPEN = 0.06f;     // how far each house moves out at full breath
     private static final long BREATH_MS = 1600;
 
-    private static final int TOP = Color.rgb(200, 206, 222);
-    private static final int BOTTOM = Color.rgb(10, 132, 255);
+    static final int TOP = Color.rgb(200, 206, 222);
+    static final int BOTTOM = Color.rgb(10, 132, 255);
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path top = new Path();
@@ -50,6 +50,11 @@ final class LoaderView extends View {
         float u = Math.min(w, h);                  // logo + breath + stroke fit in 1 unit
         float cx = w / 2f, cy = h / 2f;
         paint.setStrokeWidth(STROKE * u);
+        houses(top, bottom, cx, cy, u);
+    }
+
+    /** Both houses as in the logo, around (cx, cy), in a square with sides of u. */
+    static void houses(Path top, Path bottom, float cx, float cy, float u) {
         house(top, cx, cy + (-GAP / 2 - FLOOR * K) * u, 1, u);
         house(bottom, cx, cy + (GAP / 2 + FLOOR * K) * u, -1, u);
     }

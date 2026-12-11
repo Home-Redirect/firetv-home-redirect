@@ -141,6 +141,18 @@ final class Launchers {
         return i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
     }
 
+    static final String SMART_HOME_APP = "com.amazon.smarthomemapviewapp";
+
+    /** The card Fire TV's quick menu opens for Smart home, over what's on screen. Null if this TV doesn't have it. */
+    static Intent smartHomeCard(Context c) {
+        Intent i = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("com.amazon.smarthomemapviewapp://"
+                + "smarthomedashboard?source=quickSettings&ingressType=smartHome"))
+                .setPackage(SMART_HOME_APP);
+        ResolveInfo ri = c.getPackageManager().resolveActivity(i, 0);
+        if (ri == null || ri.activityInfo == null || !ri.activityInfo.exported) return null;
+        return i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+    }
+
     /** How to open an app the normal way (as from the apps list), or null if it can't be. */
     static Intent appIntent(Context c, String pkg) {
         if (pkg == null) return null;

@@ -39,7 +39,7 @@ Home Redirect then opens on your TV and switches itself on.
 ## Undoing or uninstalling
 
 - **Quick undo:** hold **Back** on the remote for 10 seconds. Home Redirect lets go of the remote and switches the redirect off, so Home goes back to Amazon's home until you switch **Redirect Home button** on again in Home Redirect. This works even if you can't get into the app, as long as [Instant Home](#instant-home) is running.
-- **Undo setup:** select **Undo setup** at the bottom of Home Redirect, then **Undo**. It takes back everything setup allowed, removes the Instant Home helper, switches off your launcher's features if you switched them on in Home Redirect, and clears your choices, as if you'd just installed it. Home goes back to Amazon's home. With an always-on VPN, or if you'd rather use a computer or phone, run this after `adb connect`:
+- **Undo setup:** select **Undo setup** near the bottom of Home Redirect, then **Undo**. It takes back everything setup allowed, removes the Instant Home helper, switches off your launcher's features if you switched them on in Home Redirect, and clears your choices, as if you'd just installed it. Home goes back to Amazon's home. With an always-on VPN, or if you'd rather use a computer or phone, run this after `adb connect`:
   ```
   adb shell "content read --uri content://app.homeredirect.tv/undo | sh"
   ```
@@ -54,8 +54,9 @@ If you uninstall it with the redirect still on, the Instant Home helper notices 
 - Only the Home button is redirected. Fire TV Settings (from your launcher or the remote's Settings button) works as normal.
 - **Instant Home**: catches Home before Fire TV sees it, so your launcher opens straight away with no black screen. See [Instant Home](#instant-home).
 - Holding Home still opens Fire TV's quick menu.
-- **Home sound** (off by default): plays the sound Amazon's home screen makes when you press Home, which is otherwise lost with Instant Home. It's played from Amazon's own app on your TV, or as Fire TV's standard click if that isn't there.
-- **Preset app buttons**: choose what the remote's **Live TV** button and four preset app buttons (Button 1 to 4) open: what's printed on the button, your launcher, the screensaver (Amazon's Ambient, straight away), Amazon's home (it stays open until you press Home), or any app (the Appstore opens as itself, not through Amazon's home). Needs Instant Home. The numbers are positions, not apps: on the Fire TV Stick 4K Max remote they're Prime Video, Netflix, APPS and Amazon Music, and other remotes (such as the Fire TV Cube's) print different apps in the same four places.
+- **Home sound** (off by default): plays the sound Amazon's home screen makes when you press Home, which is otherwise lost when Home goes to another launcher. It's played from Amazon's own app on your TV, or as Fire TV's standard click if that isn't there.
+- **Report a problem:** shows your Fire TV model, Fire OS version, setup and Home Redirect's latest messages on one screen, so you can send a photo of it without needing a computer. Nothing is sent by itself, and it leaves out your TV's address and the names of your other apps.
+- **Preset app buttons**: choose what the remote's **Live TV** button and four preset app buttons (Button 1 to 4) open: what's printed on the button, your launcher, the screensaver (Amazon's Ambient, straight away), Amazon's home (it stays open until you press Home), the Smart home card from Fire TV's quick menu, or any app, from a list with icons (the Appstore opens as itself, not through Amazon's home). Needs Instant Home. The numbers are positions, not apps: on the Fire TV Stick 4K Max remote they're Prime Video, Netflix, APPS and Amazon Music, and other remotes (such as the Fire TV Cube's) print different apps in the same four places.
 
   **Why only these buttons?** Home Redirect only handles buttons that Fire OS keeps from other apps. Fire OS deals with Home, Live TV and the preset app buttons itself, before any app sees them, so a launcher's own button remapper (such as Monet's) can't change them: pressing the button to remap it just opens its app. Those remappers are made for every Android TV box, so they don't say which buttons Fire TV holds back. For every other button, use your launcher's remapper.
 - A backup for when you can't use Instant Home, and for anything it doesn't catch, such as pressing Back out of an app onto Amazon's home, waking from sleep, starting up after a restart or power cut, or pressing Home in the first few seconds before the helper has started: a short black screen covers Amazon's home while your launcher opens.
@@ -217,7 +218,7 @@ Requires `aapt`, a JDK (11+), `dx`, `zipalign`, `apksigner` and `keytool`. On Ub
 
 ## Support the project
 
-Home Redirect is free and always will be. If it's useful to you and you'd like to say thanks, you can leave a small tip (even £1/$1) on [Ko-fi](https://ko-fi.com/homeredirect). It's never expected.
+Home Redirect is free and always will be. If it's useful to you and you'd like to say thanks, you can leave a small tip (even £1/$1) on [Ko-fi](https://ko-fi.com/homeredirect). It's never expected, but always appreciated.
 
 ## Credits
 

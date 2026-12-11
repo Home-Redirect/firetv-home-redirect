@@ -78,6 +78,16 @@ final class FastHome {
 
     static boolean running() { return connected; }
 
+    /** For Report a problem: how it's doing, and why it didn't start last time. */
+    static String describe(Context c) {
+        String r = remote, error = lastError;
+        if (connected) return "helper " + helperVersion + " running, remote " + (r == null ? "not known yet" : r);
+        return (starting() ? "starting" : "helper not running") + " (" + state(c) + ")"
+                + (error == null ? "" : ", last try: " + error);
+    }
+
+    private static volatile String lastError;           // why the helper didn't start, the last time we tried
+
     /** The helper is being started right now. */
     static boolean starting() { synchronized (lock) { return starting; } }
 
@@ -120,7 +130,8 @@ final class FastHome {
         if (!Prefs.instant(c)) stop(c, "stopped while paused");
     }
 
-    private static void changed() {
+    /** Something the settings screen shows has changed. */
+    static void changed() {
         Runnable r = listener;
         if (r != null) new Handler(Looper.getMainLooper()).post(r);
     }
@@ -510,6 +521,7 @@ final class FastHome {
                 String out = outputs.size() > (hadVpn ? 1 : 0) ? outputs.get(hadVpn ? 1 : 0) : "";
                 long took = SystemClock.elapsedRealtime() - t0;
                 boolean started = error == null && out.contains(STARTED);
+                lastError = started ? null : error != null ? error : out.trim().replace('\n', ' ');
                 if (started) {
                     Prefs.get(c).edit().putBoolean(KEY_WORKED, true).apply();
                     Log.i(TAG, String.format(java.util.Locale.US,
@@ -726,6 +738,7 @@ final class FastHome {
 
     private static void failed(Activity a, String why) {
         TvSetup.dialog(a, "Couldn't set up instant Home",
-                why + "\n\nHome still goes to your launcher the usual way.", null, null);
+                why + "\n\nHome still goes to your launcher the usual way. If it keeps happening, select "
+                        + "Report a problem in Home Redirect.", null, null);
     }
 }

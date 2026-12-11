@@ -155,6 +155,7 @@ public class RedirectService extends AccessibilityService
         Log.i(TAG, "running; launcher=" + target + " built-in homes=" + stockHomes.keySet()
                 + " systemLog=" + logRunning);
         FastHome.ensure(this, "redirect service connected");   // as early as possible after boot
+        FastHome.changed();
     }
 
     @Override
@@ -162,6 +163,7 @@ public class RedirectService extends AccessibilityService
         if (running == this) {
             running = null;
             HomeSound.set(this, false);
+            FastHome.changed();
         }
         Prefs.get(this).unregisterOnSharedPreferenceChangeListener(this);
         try { unregisterReceiver(packagesChanged); } catch (Exception ignored) { }
@@ -417,6 +419,10 @@ public class RedirectService extends AccessibilityService
         bounces = 0;                                            // a real Home press: always answered
         restUntil = 0;
         boolean afterWake = SystemClock.uptimeMillis() < wakeHomeUntil;
+        // Without instant Home this is the press itself. Not as the TV wakes, or while it's asleep:
+        // Fire OS opens its home by itself then.
+        if ((uid == 0 || uid == 1000) && !afterWake && screenOn
+                && SystemClock.uptimeMillis() - screenOnAt > JUST_WOKE) homeSound();
         beginRedirect(afterWake ? why + ", just after Home woke the TV" : why);
         main.removeCallbacks(fallbackOpen);
         if (afterWake) {
@@ -479,7 +485,8 @@ public class RedirectService extends AccessibilityService
         // Somnambulator), which any app may open, with no animation.
         final boolean dream = Buttons.SCREENSAVER.equals(choice);
         final boolean amazon = Buttons.AMAZON_HOME.equals(choice);
-        final Intent app = amazon ? Launchers.builtInHome(s) : dream
+        final boolean card = Buttons.SMART_HOME.equals(choice);
+        final Intent app = amazon ? Launchers.builtInHome(s) : card ? Launchers.smartHomeCard(s) : dream
                 ? new Intent(Intent.ACTION_MAIN).setClassName("com.android.systemui", "com.android.systemui.Somnambulator")
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION)
                 : Launchers.appIntent(s, choice);
@@ -508,6 +515,8 @@ public class RedirectService extends AccessibilityService
                     }
                     s.startActivity(app);
                 }
+                else if (card) s.startActivity(app, android.app.ActivityOptions.makeCustomAnimation(s,
+                        R.anim.card_in, R.anim.stay).toBundle());   // what's on screen stays behind it
                 else s.startActivity(app, android.app.ActivityOptions.makeCustomAnimation(s,
                         android.R.anim.fade_in, android.R.anim.fade_out).toBundle());
                 Log.i(TAG, "opening " + choice + " (" + Buttons.name(code) + " button)");
@@ -518,9 +527,20 @@ public class RedirectService extends AccessibilityService
         return true;
     }
 
+    /** Once per press: one the helper took can still bring up Fire OS's home (on waking). */
+    private void homeSound() {
+        long now = SystemClock.uptimeMillis();
+        if (now - soundAt < SOUND_GAP) return;
+        soundAt = now;
+        HomeSound.play(this);
+    }
+
+    private static final long SOUND_GAP = 250;
+    private long soundAt = -SOUND_GAP;
+
     private void openFromHelper() {
         long now = SystemClock.uptimeMillis();
-        HomeSound.play(this);
+        homeSound();
         endVisit("Home pressed");
         if (!screenOn || now - screenOnAt < JUST_WOKE) {
             // This press woke the TV, and Fire OS opens its own home as it wakes: that comes
@@ -883,6 +903,10 @@ public class RedirectService extends AccessibilityService
     // ------------------------------------------------------------------ settings helper
 
     private static volatile RedirectService running;
+
+    /** Really running, not just written in the setting: some TVs take it off the list again. */
+    static boolean isRunning() { return running != null; }
+
     private String highlightLabel;
     private String highlightIn;                     // the Settings app's package
     private long highlightUntil;

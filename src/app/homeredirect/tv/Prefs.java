@@ -9,7 +9,7 @@ final class Prefs {
     static final String KEY_TARGET = "target_package";
     static final String KEY_ENABLED = "enabled";
     static final String KEY_INSTANT = "instant_home";                  // Instant Home, while the redirect is on
-    static final String KEY_HOME_SOUND = "home_sound";                  // a sound on Home, with Instant Home
+    static final String KEY_HOME_SOUND = "home_sound";                  // a sound on Home
     static final String KEY_LAUNCHER_FEATURES = "launcher_features";   // keep the launcher's own service on
     static final String KEY_FEATURES_PAUSED = "launcher_features_paused"; // paused because the redirect is off
 
@@ -23,7 +23,7 @@ final class Prefs {
     static boolean enabled(Context c) { return get(c).getBoolean(KEY_ENABLED, true); }
     /** Instant Home should run: the redirect is on, and the user hasn't switched Instant Home off. */
     static boolean instant(Context c) { return enabled(c) && get(c).getBoolean(KEY_INSTANT, true); }
-    static boolean homeSound(Context c) { return instant(c) && get(c).getBoolean(KEY_HOME_SOUND, false); }
+    static boolean homeSound(Context c) { return enabled(c) && get(c).getBoolean(KEY_HOME_SOUND, false); }
     static boolean launcherFeatures(Context c) {
         SharedPreferences p = get(c);
         return p.getBoolean(KEY_LAUNCHER_FEATURES, false) && !p.getBoolean(KEY_FEATURES_PAUSED, false);

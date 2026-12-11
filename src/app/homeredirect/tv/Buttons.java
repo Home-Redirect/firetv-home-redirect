@@ -16,7 +16,7 @@ import android.content.SharedPreferences;
 final class Buttons {
     private Buttons() {}
 
-    // Where they sit on the 4K Max remote (Arron's photo): Prime Video top left, Netflix top right,
+    // Where they sit on the 4K Max remote (from a photo): Prime Video top left, Netflix top right,
     // APPS bottom left, Amazon Music bottom right.
     static final int TOP_LEFT = 0x2e9;                  // Prime Video on all the remotes seen
     static final int TOP_RIGHT = 0x2e8;                 // Netflix
@@ -45,6 +45,10 @@ final class Buttons {
     /** A choice meaning Amazon's own home screen, left alone until Home is next pressed. */
     static final String AMAZON_HOME = "@amazonhome";
     static final String AMAZON_HOME_NAME = "Amazon's home";
+
+    /** A choice meaning the Smart home card from Fire TV's quick menu (its app's own entry is a full page). */
+    static final String SMART_HOME = "@smarthome";
+    static final String SMART_HOME_NAME = "Smart home card";
 
     /** Is this one of the choices above, rather than an app's package? */
     static boolean special(String choice) {
