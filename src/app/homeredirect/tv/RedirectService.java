@@ -91,7 +91,12 @@ public class RedirectService extends AccessibilityService
     // A Home press that wakes the TV: Fire OS opens its own home as it wakes, just after we've
     // opened the launcher. For this long after such a press, that is taken as part of the press.
     private static final long WAKE_HOME = 8000;
-    private static final long JUST_WOKE = 2000;          // screen on this recently: the press woke it
+    private static final long JUST_WOKE = 2000;
+    // At startup Fire OS's boot screen (FallbackHome, part of Amazon's Settings app) opens the
+    // built-in home once the TV is ready, often a moment before this service is running. For
+    // this long after boot, a home opened by that app is taken as the TV's own start-up.
+    private static final String BOOT_SCREEN = "com.amazon.tv.settings.v2";
+    private static final long BOOT_WINDOW = 180000;          // screen on this recently: the press woke it
 
     private final Handler main = new Handler(Looper.getMainLooper());
 
@@ -156,7 +161,49 @@ public class RedirectService extends AccessibilityService
                 + " systemLog=" + logRunning);
         FastHome.ensure(this, "redirect service connected");   // as early as possible after boot
         FastHome.changed();
+        if (justBooted()) main.postDelayed(startupCheck, 500);
     }
+
+    private static boolean justBooted() {
+        return SystemClock.elapsedRealtime() < BOOT_WINDOW;
+    }
+
+    private static boolean startupChecked;              // once per boot (this process)
+
+    /**
+     * Just after boot: if the start-up screen opened the built-in home before we were running,
+     * redirect it now. Only if that is still the last screen opened (read from the system log):
+     * Fire TV Settings lives in the same app as the built-in home, so the window alone can't tell.
+     */
+    private final Runnable startupCheck = new Runnable() { @Override public void run() {
+        if (startupChecked || !logRunning) return;
+        startupChecked = true;
+        new Thread(new Runnable() { @Override public void run() {
+            String last = null;
+            try {
+                Process p = new ProcessBuilder("logcat", "-d", "-s", "ActivityTaskManager:I").redirectErrorStream(true).start();
+                java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(p.getInputStream()));
+                for (String line; (line = r.readLine()) != null; ) if (line.contains("START u")) last = line;
+                p.destroy();
+            } catch (Exception e) {
+                Log.w(TAG, "startup check: can't read the system log", e);
+                return;
+            }
+            Matcher m = last == null ? null : START_LINE.matcher(last);
+            if (m == null || !m.find()) return;
+            final String pkg = m.group(1);
+            final int uid = Integer.parseInt(m.group(2));
+            main.post(new Runnable() { @Override public void run() {
+                if (running != RedirectService.this || !usable || !screenOn || redirecting || visiting()) return;
+                if (!stockHomes.containsKey(pkg) || !Arrays.asList(packagesOrNone(uid)).contains(BOOT_SCREEN)) return;
+                if (!pkg.equals(topAppPackage())) return;
+                appHandoffUntil = 0;
+                beginRedirect("built-in home open at startup");
+                main.removeCallbacks(fallbackOpen);
+                main.postDelayed(fallbackOpen, SETTLE_NO_LOG);
+            }});
+        }}, "HomeRedirectStartup").start();
+    }};
 
     @Override
     public void onDestroy() {
@@ -173,6 +220,26 @@ public class RedirectService extends AccessibilityService
         removeCover();
         removeNotice();
         super.onDestroy();
+    }
+
+    /**
+     * The TV's power, from Fire OS's HDMI-CEC log lines: off once the TV says it's going to
+     * standby, on again when Fire OS wakes it or the TV asks for a source.
+     */
+    private volatile boolean tvOff;
+
+    private void tvMessage(String line) {
+        // The TV (CEC address 0) reports its power: 00 on, 01 standby, 02 turning on, 03 turning off.
+        boolean tvSaysOff = line.matches(".*\\[R\\]:<Report Power Status> 0.:90:0[13].*");
+        if (line.contains("[R]:<Standby>") || tvSaysOff) {
+            if (!tvOff) Log.i(TAG, "TV went to standby");
+            tvOff = true;
+        } else if (line.contains("[S]:<Text View On>") || line.contains("[S]:<Image View On>")
+                || line.contains("[R]:<Request Active Source>") || line.contains("[R]:<Set Stream Path>")
+                || line.contains("[R]:<Routing Change>") || line.matches(".*\\[R\\]:<Report Power Status> 0.:90:0[02].*")) {
+            if (tvOff) Log.i(TAG, "TV is on again");
+            tvOff = false;
+        }
     }
 
     private final BroadcastReceiver screenChanged = new BroadcastReceiver() {
@@ -323,11 +390,12 @@ public class RedirectService extends AccessibilityService
                 try {
                     logProcess = Runtime.getRuntime().exec(new String[]{
                             "logcat", "-b", "system", "-b", "main", "-v", "brief", "-T", "1",
-                            "ActivityTaskManager:I", "ActivityManager:I", "*:S"});
+                            "ActivityTaskManager:I", "ActivityManager:I", "HDMI:D", "*:S"});
                     BufferedReader r = new BufferedReader(new InputStreamReader(logProcess.getInputStream()));
                     String line;
                     while (logRunning && (line = r.readLine()) != null) {
                         if (SystemClock.elapsedRealtime() - started < 800) continue; // old backlog
+                        if (line.contains("HDMI")) { tvMessage(line); continue; }
                         Matcher m = START_LINE.matcher(line);
                         if (!m.find()) continue;
                         final String pkg = m.group(1);
@@ -404,6 +472,11 @@ public class RedirectService extends AccessibilityService
         String why = "Home pressed";
         if (uid != 0 && uid != 1000) {
             String opener = wakeScreen(uid);
+            if (opener == null && !startupChecked && justBooted()
+                    && Arrays.asList(packagesOrNone(uid)).contains(BOOT_SCREEN)) {
+                startupChecked = true;                  // only the first one after boot
+                opener = "the start-up screen";
+            }
             if (opener == null) {
                 // An app opened it deliberately (e.g. on its way to Fire TV Settings): leave it.
                 appHandoffUntil = SystemClock.uptimeMillis() + APP_HANDOFF;
@@ -445,6 +518,11 @@ public class RedirectService extends AccessibilityService
         return null;
     }
 
+    private String[] packagesOrNone(int uid) {
+        String[] pkgs = getPackageManager().getPackagesForUid(uid);
+        return pkgs == null ? new String[0] : pkgs;
+    }
+
     private String packagesOf(int uid) {
         String[] pkgs = getPackageManager().getPackagesForUid(uid);
         return pkgs == null ? "?" : Arrays.toString(pkgs);
@@ -460,6 +538,14 @@ public class RedirectService extends AccessibilityService
     static boolean takeHomeFromHelper() {
         final RedirectService s = running;
         if (s == null || !s.usable) return false;
+        if (s.tvOff && s.screenOn) {
+            // The stick is awake but the TV is off (e.g. it woke itself just as the TV went to
+            // standby). Only Fire OS's own Home turns the TV on (CEC), so let it have this one;
+            // the redirect then takes its home screen to the launcher as usual.
+            s.tvOff = false;
+            Log.i(TAG, "Home while the TV is off: letting Fire OS turn it on");
+            return false;
+        }
         s.main.post(new Runnable() { @Override public void run() { s.openFromHelper(); } });
         return true;
     }
