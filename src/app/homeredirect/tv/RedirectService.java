@@ -140,6 +140,10 @@ public class RedirectService extends AccessibilityService
 
     @Override
     protected void onServiceConnected() {
+        if (Repair.testNoService()) {               // testing self mode: act as if the TV refused us
+            if (android.os.Build.VERSION.SDK_INT >= 24) disableSelf();
+            return;
+        }
         if (Repair.freshStart(this)) return;        // comes straight back with a clean start
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         running = this;
@@ -160,6 +164,7 @@ public class RedirectService extends AccessibilityService
         Log.i(TAG, "running; launcher=" + target + " built-in homes=" + stockHomes.keySet()
                 + " systemLog=" + logRunning);
         FastHome.ensure(this, "redirect service connected");   // as early as possible after boot
+        FastHome.syncSelf(this);                    // running after all: the app opens the launcher again
         FastHome.changed();
         if (justBooted()) main.postDelayed(startupCheck, 500);
     }
@@ -231,7 +236,7 @@ public class RedirectService extends AccessibilityService
     private void tvMessage(String line) {
         // The TV (CEC address 0) reports its power: 00 on, 01 standby, 02 turning on, 03 turning off.
         boolean tvSaysOff = line.matches(".*\\[R\\]:<Report Power Status> 0.:90:0[13].*");
-        if (line.contains("[R]:<Standby>") || tvSaysOff) {
+        if (line.contains("[R]:<Standby>") || line.contains("[S]:<Standby>") || tvSaysOff) {
             if (!tvOff) Log.i(TAG, "TV went to standby");
             tvOff = true;
         } else if (line.contains("[S]:<Text View On>") || line.contains("[S]:<Image View On>")
@@ -538,12 +543,13 @@ public class RedirectService extends AccessibilityService
     static boolean takeHomeFromHelper() {
         final RedirectService s = running;
         if (s == null || !s.usable) return false;
-        if (s.tvOff && s.screenOn) {
-            // The stick is awake but the TV is off (e.g. it woke itself just as the TV went to
-            // standby). Only Fire OS's own Home turns the TV on (CEC), so let it have this one;
-            // the redirect then takes its home screen to the launcher as usual.
+        if (!s.screenOn || s.tvOff) {
+            // The stick is asleep, or awake with the TV off (e.g. it woke itself just as the TV
+            // went to standby). Only Fire OS's own Home wakes the stick and turns the TV on (CEC),
+            // so let it have this one; the redirect then takes its home screen to the launcher.
             s.tvOff = false;
-            Log.i(TAG, "Home while the TV is off: letting Fire OS turn it on");
+            Log.i(TAG, s.screenOn ? "Home while the TV is off: letting Fire OS turn it on"
+                    : "Home while asleep: letting Fire OS wake the stick and TV");
             return false;
         }
         s.main.post(new Runnable() { @Override public void run() { s.openFromHelper(); } });
@@ -991,7 +997,10 @@ public class RedirectService extends AccessibilityService
     private static volatile RedirectService running;
 
     /** Really running, not just written in the setting: some TVs take it off the list again. */
-    static boolean isRunning() { return running != null; }
+    static boolean isRunning() { return running != null || FireOs6.running; }
+
+    /** This accessibility service itself (Fire OS 6 never runs it: FireOs6 stands in there). */
+    static boolean accessibilityRunning() { return running != null; }
 
     private String highlightLabel;
     private String highlightIn;                     // the Settings app's package

@@ -446,7 +446,7 @@ final class TvSetup {
     }
 
     /** Fire OS centres each line of a dialog's message: steps read better from one edge. */
-    private static void leftAlign(AlertDialog d) {
+    static void leftAlign(AlertDialog d) {
         TextView message = (TextView) d.findViewById(android.R.id.message);
         if (message != null) {
             message.setGravity(Gravity.START);

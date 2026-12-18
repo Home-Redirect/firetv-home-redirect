@@ -37,7 +37,8 @@
  *
  * Lines to the app:   "HELLO <version>", "REMOTE <state>", "HOME", "KEY <code>", "RELEASED"
  * Lines from the app: "OK" (launcher or chosen app opened), "NO" (pass the press on), "PING" (-> "PONG"), "STOP" (exit),
- *                     "UPDATE" (swap in the app's helper if it changed: update_self)
+ *                     "UPDATE" (swap in the app's helper if it changed: update_self),
+ *                     "SELF <package/activity>" or "SELF -" (self mode on or off: launch_self)
  */
 #define _GNU_SOURCE
 #include <dirent.h>
@@ -63,7 +64,7 @@
 #include <unistd.h>
 #include "remote_pick.h"
 
-#define VERSION "4"
+#define VERSION "7"
 #define TAG "HomeRedirect"
 #define DIR_PATH "/data/local/tmp/homeredirect/"
 #define PID_PATH DIR_PATH "homekeyd.pid"
@@ -72,6 +73,7 @@
 #define FORCE_NOCOPY_PATH DIR_PATH "no-copy"   /* for testing: act as if no copy can be made at all */
 #define UID_PATH DIR_PATH "uid"              /* the app uid this helper answers to, for the start script */
 #define APP_PKG "app.homeredirect.tv"
+#define LAUNCHER_PATH DIR_PATH "launcher"    /* self mode: the launcher to open ourselves (see launch_self) */
 #define STATE_PATH DIR_PATH "state"          /* the remote's state: ok, notfound, nocopy, busy (see try_grab) */
 #define PORT 47811
 #define REMOTE_NAME "Amazon Fire TV Remote"
@@ -90,8 +92,9 @@
 #define ANSWER_MS 400
 #define PANIC_MS 10000
 #define MAXCLIENT 4
-#define MAXREM 4                             /* remote devices held at once */
-#define MAXCOPY 6                            /* virtual copies kept (a sleeping remote keeps its copy) */
+#define MAXREM 6                             /* remote devices held at once */
+#define MAXOTHER 2                           /* of those, other remotes' Home devices (see other_home) */
+#define MAXCOPY 8                            /* virtual copies kept (a sleeping remote keeps its copy) */
 #define NBITS (KEY_MAX + 1)
 
 static int wfd = -1, ino = -1, lfd = -1, logfd = -1;
@@ -99,6 +102,7 @@ static int wfd = -1, ino = -1, lfd = -1, logfd = -1;
 /* A remote device held, and the virtual copy its presses go on to. */
 struct rem {
     int fd, copy, grabbed, busy, score;
+    int other;                               /* another remote's Home device, held alongside (other_home) */
     char path[64], name[128];
     struct input_id id;
 };
@@ -126,7 +130,7 @@ static int can_check;                        /* this TV lets us see who is conne
 static char app_apk[512];                    /* the app's APK; gone = updated or uninstalled. "" = not watched */
 
 static int cfd[MAXCLIENT] = { -1, -1, -1, -1 };
-static char cbuf[MAXCLIENT][64];
+static char cbuf[MAXCLIENT][256];
 static int clen[MAXCLIENT];
 
 enum { H_IDLE, H_WAIT, H_PASS };
@@ -595,6 +599,43 @@ static int score(int fd, const char *name, struct input_id *id) {
     return rp_score(&d);
 }
 
+/* Another remote's Home button, held alongside the Fire TV remote so its Home is instant too. A universal
+ * remote shows up as several devices, and Home may be on one with no arrows, which never counts as a remote
+ * (SofaBaton X2 through its hub: "ble-Sofabaton 1659 Consumer Control", Home = KEY_HOMEPAGE). Only
+ * Bluetooth or USB hardware with KEY_HOMEPAGE and nothing a copy can't pass on: no letters (keyboards),
+ * no axes (game pads, mice), no software devices (vendor and product 0) and not HDMI-CEC. Amazon's own
+ * Bluetooth devices are left to the remote rules (remote_pick.h). */
+static int other_home(int fd, const char *name, const struct input_id *id) {
+    if (id->bustype != BUS_BLUETOOTH && id->bustype != BUS_USB) return 0;
+    if (id->vendor == 0 && id->product == 0) return 0;
+    if (rp_has_word(name, "cec")) return 0;
+    unsigned long ev = 0;
+    if (ioctl(fd, EVIOCGBIT(0, sizeof ev), &ev) < 0) return 0;
+    if (ev & ~((1UL << EV_SYN) | (1UL << EV_KEY) | (1UL << EV_MSC) | (1UL << EV_REP)
+               | (1UL << EV_REL) | (1UL << EV_ABS))) return 0;
+    /* A Consumer Control device's own axes are allowed (the real SofaBaton has them: ABS_VOLUME and the
+     * sideways wheel REL_HWHEEL / REL_HWHEEL_HI_RES from its HID report); the copy drops them. Pointer or
+     * stick axes still mean a mouse or game pad. */
+    if (ev & (1UL << EV_REL)) {
+        unsigned long rel = 0;
+        if (ioctl(fd, EVIOCGBIT(EV_REL, sizeof rel), &rel) < 0) return 0;
+        if (rel & ~((1UL << REL_HWHEEL) | (1UL << REL_WHEEL) | (1UL << REL_DIAL)
+                    | (1UL << REL_WHEEL_HI_RES) | (1UL << REL_HWHEEL_HI_RES))) return 0;
+    }
+    if (ev & (1UL << EV_ABS)) {
+        unsigned long long abs = 0;
+        if (ioctl(fd, EVIOCGBIT(EV_ABS, sizeof abs), &abs) < 0) return 0;
+        if (abs & ~(1ULL << ABS_VOLUME)) return 0;
+    }
+    static unsigned char b[NBITS / 8 + 1];
+    memset(b, 0, sizeof b);
+    if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof b), b) < 0) return 0;
+#define HAS(k) (b[(k) / 8] & (1 << ((k) % 8)))
+    int ok = HAS(KEY_HOMEPAGE) && !HAS(KEY_A) && !HAS(KEY_Q) && !HAS(KEY_Z);
+#undef HAS
+    return ok;
+}
+
 static int any_key_down(int fd) {
     static unsigned char b[NBITS / 8 + 1];
     memset(b, 0, sizeof b);
@@ -633,7 +674,7 @@ static int copy_for(int src, const char *name, const struct input_id *id) {
 
 static int held_score(void) {
     int s = -1;
-    for (int i = 0; i < nrem; i++) if (rem[i].score > s) s = rem[i].score;
+    for (int i = 0; i < nrem; i++) if (!rem[i].other && rem[i].score > s) s = rem[i].score;
     return s;
 }
 
@@ -651,15 +692,22 @@ static void lose_remote(int i, const char *why) {
     rescan_now = 1;
 }
 
-static void hold(int fd, int s, const char *path, const char *name, const struct input_id *id) {
+static void hold(int fd, int s, const char *path, const char *name, const struct input_id *id, int other) {
     struct rem *r = &rem[nrem];
     memset(r, 0, sizeof *r);
-    r->fd = fd; r->score = s; r->id = *id;
+    r->fd = fd; r->score = s; r->id = *id; r->other = other;
     snprintf(r->path, sizeof r->path, "%s", path);
     snprintf(r->name, sizeof r->name, "%s", name);
-    alog("remote at %s \"%s\" (match %d)", path, name, s);
+    if (other) alog("other remote's Home at %s \"%s\"", path, name);
+    else alog("remote at %s \"%s\" (match %d)", path, name, s);
     r->copy = copy_for(fd, name, id);
     nrem++;
+}
+
+static int others_held(void) {
+    int n = 0;
+    for (int i = 0; i < nrem; i++) n += rem[i].other;
+    return n;
 }
 
 static int is_held(const char *path) {
@@ -668,7 +716,7 @@ static int is_held(const char *path) {
 }
 
 /* Looks at every input device. Takes every one with the remote's own name; failing that, the best
- * remote-like one, if it beats the one held. */
+ * remote-like one, if it beats the one held. Other remotes' Home devices are taken as well. */
 static void scan(void) {
     char seen[300] = ""; size_t sl = 0;
     int best_fd = -1, best = -1;
@@ -693,8 +741,13 @@ static void scan(void) {
         if (s >= RP_KNOWN && nrem < MAXREM) {
             /* the remote itself: take it alongside any others of its name, giving up a mere guess */
             for (int i = nrem - 1; i >= 0; i--)
-                if (rem[i].score < RP_KNOWN) lose_remote(i, "the remote itself turned up");
-            hold(fd, s, path, name, &id);
+                if (!rem[i].other && rem[i].score < RP_KNOWN) lose_remote(i, "the remote itself turned up");
+            hold(fd, s, path, name, &id, 0);
+            continue;
+        }
+        if (s < RP_AMAZON_BT && other_home(fd, name, &id)) {
+            if (others_held() < MAXOTHER && nrem < MAXREM) hold(fd, s, path, name, &id, 1);
+            else close(fd);
             continue;
         }
         if (s > best) {
@@ -708,13 +761,13 @@ static void scan(void) {
     }
     closedir(d);
     int held = held_score();
-    if (best_fd < 0 || held >= RP_KNOWN || !rp_take_idle(held, best)) {
+    if (best_fd < 0 || held >= RP_KNOWN || !rp_take_idle(held, best) || nrem >= MAXREM) {
         if (best_fd >= 0) close(best_fd);
         if (!nrem) set_state("notfound %s", seen[0] ? seen : "-");
         return;
     }
-    while (nrem) lose_remote(nrem - 1, "a better remote turned up");
-    hold(best_fd, best, best_path, best_name, &best_id);
+    for (int i = nrem - 1; i >= 0; i--) if (!rem[i].other) lose_remote(i, "a better remote turned up");
+    hold(best_fd, best, best_path, best_name, &best_id, 0);
 }
 
 /* Taken only while no button is down: Fire OS saw that press start and must see it end. */
@@ -730,12 +783,20 @@ static void try_grab(void) {
         if (any_key_down(r->fd)) { ioctl(r->fd, EVIOCGRAB, 0); continue; }
         r->grabbed = 1; r->busy = 0;
     }
-    if (!nrem) return;
-    int ok = 0;
-    for (int i = 0; i < nrem; i++) ok += rem[i].grabbed;
-    const struct rem *r = &rem[0];
-    for (int i = 0; i < nrem; i++) if (!rem[i].grabbed) { r = &rem[i]; break; }
-    if (ok == nrem) set_state(nrem > 1 ? "ok %s (%d)" : "ok %s", r->name, nrem);
+    /* The state is the Fire TV remote's (the app and the start script go by it); other remotes' Home
+     * devices are only mentioned once it's held. */
+    int n = 0, ok = 0;
+    const struct rem *r = NULL, *other = NULL;
+    for (int i = 0; i < nrem; i++) {
+        if (rem[i].other) { if (rem[i].grabbed && !other) other = &rem[i]; continue; }
+        n++; ok += rem[i].grabbed;
+        if (!r || (r->grabbed && !rem[i].grabbed)) r = &rem[i];
+    }
+    if (!n) { if (other) set_state("ok %s", other->name); return; }
+    char also[140] = "";
+    if (other) snprintf(also, sizeof also, ", also %s", other->name);
+    if (ok == n && n > 1) set_state("ok %s (%d)%s", r->name, n, also);
+    else if (ok == n) set_state("ok %s%s", r->name, also);
     else if (r->copy < 0) set_state("nocopy %s", r->name);
     else if (r->busy) set_state("busy %s: %s", r->name, strerror(EBUSY));
 }
@@ -819,6 +880,69 @@ static void watch_app(void) {
     fcntl(ask_fd, F_SETFL, O_NONBLOCK);
 }
 
+/* ---- Self mode ----
+ * Some TVs (Fire OS 14 TVs with Fire TV built in: a TCL and a Xiaomi so far) refuse the app's accessibility
+ * service by device admin policy ("Skipping enabling service disallowed by device admin policy"). Without it
+ * nothing keeps the app running, Android freezes it, and it can't answer HOME in time. So the app tells us its
+ * launcher ("SELF <component>") and we open it ourselves: shell may start any activity, and Fire OS's am is a
+ * script around the native "cmd activity", so it takes about 50 ms. Kept in LAUNCHER_PATH across restarts of
+ * the helper and the TV; "SELF -" switches it off. Only from the app itself (can_check), like UPDATE. */
+static char self_launch[200];                   /* "" = self mode off */
+
+static int valid_component(const char *s) {
+    if (!*s || strlen(s) >= sizeof self_launch || !strchr(s, '/')) return 0;
+    for (const char *p = s; *p; p++)
+        if (!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9')
+                || *p == '.' || *p == '_' || *p == '/' || *p == '$')) return 0;
+    return 1;
+}
+
+static void load_self(void) {
+    self_launch[0] = 0;
+    FILE *f = fopen(LAUNCHER_PATH, "re");
+    if (!f) return;
+    char line[sizeof self_launch + 2];
+    if (fgets(line, sizeof line, f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        if (valid_component(line)) snprintf(self_launch, sizeof self_launch, "%s", line);
+    }
+    fclose(f);
+}
+
+static void set_self(const char *comp) {
+    if (!strcmp(comp, "-")) {
+        if (self_launch[0]) alog("self mode off: the app opens the launcher again");
+        self_launch[0] = 0;
+        unlink(LAUNCHER_PATH);
+        return;
+    }
+    if (!valid_component(comp)) { alog("self mode: not a launcher name, ignored"); return; }
+    if (strcmp(comp, self_launch)) alog("self mode on: Home opens %s here", comp);
+    snprintf(self_launch, sizeof self_launch, "%s", comp);
+    int f = open(LAUNCHER_PATH ".new", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (f >= 0) {
+        if (write(f, self_launch, strlen(self_launch)) < 0 || write(f, "\n", 1) < 0) {}
+        close(f);
+        rename(LAUNCHER_PATH ".new", LAUNCHER_PATH);
+    }
+}
+
+/* Opens the launcher as shell, in a grandchild (adopted by init), so the remote never waits for it. */
+static void launch_self(void) {
+    pid_t pid = fork();
+    if (pid < 0) return;
+    if (pid > 0) { waitpid(pid, NULL, 0); return; }
+    if (fork() != 0) _exit(0);
+    setsid();
+    for (int fd = 0; fd < 1024; fd++) close(fd);
+    open("/dev/null", O_RDWR); dup(0); dup(0);
+    /* the app's own flags (Launchers.openIntent): new task, single top, clear top, no animation. No HOME
+     * category: Android 14 checks explicit intents against the filters of apps that target it. */
+    execl("/system/bin/cmd", "cmd", "activity", "start-activity", "-a", "android.intent.action.MAIN",
+            "-f", "0x34010000", "-n", self_launch, (char *)NULL);
+    _exit(1);
+}
+
 /* ---- Home ---- */
 static int app_button(int code) {
     return code == KEY_AMZ_NETFLIX || code == KEY_AMZ_PRIME || code == KEY_AMZ_APPS || code == KEY_AMZ_MUSIC
@@ -832,6 +956,17 @@ static const char *key_name(int code) {
 
 static void home_tapped(int cp, int code) {
     wake_tv(cp);
+    if (self_launch[0]) {                           /* the app can't answer here (see Self mode) */
+        if (app_button(code)) {
+            tap(cp, code);
+            alog("%s -> Fire OS (self mode)", key_name(code));
+        } else {
+            long long t0 = now_ms();
+            launch_self();
+            alog("Home -> launcher (opened by the helper in %lld ms)", now_ms() - t0);
+        }
+        return;
+    }
     char line[24];
     if (app_button(code)) snprintf(line, sizeof line, "KEY %d\n", code);
     else snprintf(line, sizeof line, "HOME\n");
@@ -1007,6 +1142,8 @@ int main(int argc, char **argv) {
     pf = fopen(UID_PATH, "w");
     if (pf) { fprintf(pf, "%d\n", app_uid); fclose(pf); }
     alog("starting, pid %d, %.1f s after boot", getpid(), up);
+    load_self();
+    if (self_launch[0]) alog("self mode: Home opens %s here", self_launch);
     can_check = check_works();
     if (!can_check) alog("this TV doesn't say who is connecting: updates through the app are off");
     wfd = make_wake();
@@ -1065,6 +1202,7 @@ int main(int argc, char **argv) {
                 else if (!strcmp(line, "PING")) send(cfd[i], "PONG\n", 5, MSG_DONTWAIT | MSG_NOSIGNAL);
                 else if (!strcmp(line, "STOP")) { alog("switched off by the app"); quit = 1; }
                 else if (!strcmp(line, "UPDATE") && can_check) update_self();   /* runs a script: only for the app itself */
+                else if (!strncmp(line, "SELF ", 5) && can_check) set_self(line + 5);   /* opens activities as shell: likewise */
             }
         }
         /* backwards, as losing a remote moves the last one into its place */

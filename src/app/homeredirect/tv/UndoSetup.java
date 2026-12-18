@@ -63,6 +63,7 @@ final class UndoSetup {
                 + "pm revoke " + pkg + " android.permission.READ_LOGS\n"
                 + "appops set " + pkg + " SYSTEM_ALERT_WINDOW default\n"
                 + "appops set " + pkg + " REQUEST_INSTALL_PACKAGES default\n"
+                + "appops set " + pkg + " GET_USAGE_STATS default\n"
                 + "appops set " + pkg + " ACTIVATE_VPN default\n"
                 + "dumpsys deviceidle whitelist -" + pkg + "\n"
                 // its settings, and its own key for the TV's ADB

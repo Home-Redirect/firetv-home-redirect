@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="app.homeredirect.tv"
-    android:versionCode="38"
-    android:versionName="2.3.2">
+    android:versionCode="44"
+    android:versionName="2.3.3">
     <uses-sdk android:minSdkVersion="23" android:targetSdkVersion="28" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.READ_LOGS" />
@@ -10,6 +10,8 @@
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- after a restart, wait for a working network before the helper's short VPN (FastHome.networkReady) -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Set up on this TV: the short-lived VPN that carries Home Redirect's own ADB (adb/AdbVpnService) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -31,6 +33,13 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- Fire OS 6 only: stands in for the accessibility service, which Fire OS 6 never runs -->
+        <service android:name=".FireOs6" android:exported="false" />
+        <activity android:name=".Bounce" android:exported="false"
+            android:taskAffinity="app.homeredirect.tv.bounce"
+            android:launchMode="singleTask"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:configChanges="orientation|screenSize|screenLayout|keyboard|keyboardHidden|navigation" />
         <provider android:name=".SetupScript" android:authorities="app.homeredirect.tv"
             android:exported="true" />
         <receiver android:name=".UpdateResult" android:exported="false" />

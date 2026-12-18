@@ -69,6 +69,8 @@ public class SettingsActivity extends Activity {
     private static final long SERVICE_WAIT = 8000;
     private final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
     private long serviceWaitUntil;                  // uptime
+    private static final long HELPER_WAIT = 5000;
+    private long helperWaitUntil;                   // uptime
     private boolean switchOn;                       // switch the service on at the next build, not at every one
     private boolean serviceRan;                     // it was running at the last build
     private boolean couldRepair;                    // Auto-repair was allowed the last time we looked
@@ -166,9 +168,15 @@ public class SettingsActivity extends Activity {
         TvSetup.reconnectVpn(this);                 // after Set up on this TV, if it disconnected a VPN
         FastHome.setListener(rebuild);
         FastHome.ensure(this, "app opened");
+        FireOs6.start(this, true);                  // Fire OS 6 only
         waitForService();
+        // The helper connection can take a moment after opening: don't call it Not running yet.
+        helperWaitUntil = android.os.SystemClock.uptimeMillis() + HELPER_WAIT;
+        main.postDelayed(rebuild, HELPER_WAIT + 100);
         build();
-        if (Updates.dueForCheck(this)) {
+        if (Updates.whatsNew(this)) {
+            // One popup at a time: the update check waits for the next opening.
+        } else if (Updates.dueForCheck(this)) {
             new Thread(new Runnable() { @Override public void run() {
                 Updates.check(SettingsActivity.this);
                 runOnUiThread(new Runnable() { @Override public void run() {
@@ -275,13 +283,20 @@ public class SettingsActivity extends Activity {
         // The helper runs but can't hold the remote: say so, instead of letting it look like it works.
         final boolean instantOn = on && Prefs.instant(this);
         final String held = instantOn ? FastHome.remoteState() : null;
-        if (instantOn && computerDone && !serviceRuns) {
+        FastHome.syncSelf(this);                    // tell the helper if it has to open the launcher itself
+        if (instantOn && FastHome.running() && (serviceRuns || FastHome.selfMode())) instantWorks();
+        // After a Fire OS update Instant Home can stop until setup is redone (issue #9).
+        final String fireOsTip = fireOsChanged()
+                ? "Your Fire TV's software has updated since Instant Home last worked. After an update, "
+                        + "select Undo setup, set up Home Redirect again, then restart your Fire TV.\n\n" : "";
+        if (instantOn && computerDone && !serviceRuns && !FastHome.selfMode()) {
             // The helper asks the redirect service to open the launcher, so without it Home goes to
             // Fire OS, even with the helper connected.
             boolean wait = android.os.SystemClock.uptimeMillis() < serviceWaitUntil;
             row("instant", "Instant Home", wait ? "Starting\u2026" : "Not working", !wait, new Runnable() { public void run() {
                 TvSetup.dialog(SettingsActivity.this, "Instant Home",
                         "Home Redirect's accessibility service isn't running, so Home goes to Amazon's home screen.\n\n"
+                                + fireOsTip
                                 + "Try again, or restart your Fire TV and open Home Redirect. If it still isn't "
                                 + "working, please let us know: select Report a problem in Home Redirect.",
                         "Try again", new Runnable() { public void run() {
@@ -325,6 +340,27 @@ public class SettingsActivity extends Activity {
             row("instant", "Instant Home", "Set up", true, new Runnable() { public void run() {
                 if (vpnBlocked) alwaysOnChoices();
                 else FastHome.selected(SettingsActivity.this, rebuild);
+            }});
+        } else if (instantOn && !FastHome.running() && !FastHome.starting()
+                && android.os.SystemClock.uptimeMillis() >= helperWaitUntil) {
+            // Not running: explain and offer what helps, instead of quietly switching it off.
+            final boolean changed = !fireOsTip.isEmpty();
+            row("instant", "Instant Home", "Not running", true, new Runnable() { public void run() {
+                TvSetup.dialog2(SettingsActivity.this, "Instant Home",
+                        "Instant Home isn't running, so Home goes to your launcher with the short loading "
+                                + "screen.\n\n" + fireOsTip
+                                + (changed ? "" : "Try again, or restart your Fire TV and open Home Redirect. ")
+                                + "If it still isn't working, please let us know: select Report a problem in "
+                                + "Home Redirect.",
+                        "Turn off", new Runnable() { public void run() { instantHome(false); } },
+                        changed ? "Undo setup" : "Try again", new Runnable() { public void run() {
+                            if (changed) {
+                                UndoSetup.selected(SettingsActivity.this);
+                            } else {
+                                FastHome.ensure(SettingsActivity.this, "try again");
+                                build();
+                            }
+                        }});
             }});
         } else {
             toggle("instant", "Instant Home", !instantOn ? "Off" : FastHome.running() ? "On"
@@ -706,6 +742,25 @@ public class SettingsActivity extends Activity {
      * Instant Home on or off, with the redirect staying on: without it, Home goes through the short
      * black screen, and the remote's app buttons do their normal thing.
      */
+    // The Fire OS build Instant Home last worked on, to spot a Fire OS update (see fireOsTip in build).
+    private static final String KEY_WORKED_ON = "instant_worked_on";
+
+    private void instantWorks() {
+        if (!android.os.Build.FINGERPRINT.equals(Prefs.get(this).getString(KEY_WORKED_ON, null))) {
+            Prefs.get(this).edit().putString(KEY_WORKED_ON, android.os.Build.FINGERPRINT).apply();
+        }
+    }
+
+    /** Fire OS has updated since Instant Home last worked (false if it never has). */
+    private boolean fireOsChanged() {
+        String was = Prefs.get(this).getString(KEY_WORKED_ON, null);
+        return was != null && !was.equals(android.os.Build.FINGERPRINT)
+                || testOldFireOs();
+    }
+
+    /** Test: "adb shell setprop debug.homeredirect.oldfireos 1" acts as if Fire OS had updated. */
+    private static boolean testOldFireOs() { return Updates.testProp("debug.homeredirect.oldfireos"); }
+
     private void instantHome(boolean on) {
         Prefs.get(this).edit().putBoolean(Prefs.KEY_INSTANT, on).apply();
         FastHome.switched(this);

@@ -27,6 +27,10 @@ public class SetupScript extends ContentProvider {
                 "pm grant " + pkg + " android.permission.READ_LOGS",               // fast Home detection
                 "appops set " + pkg + " SYSTEM_ALERT_WINDOW allow",                // open in background
                 "dumpsys deviceidle whitelist +" + pkg,                            // keep running
+                // Fire OS 6 only (FireOs6): see which screen is in front; 7.1 forgets app-op changes
+                // on a power cut unless they're written out
+                "{ [ \"$(getprop ro.build.version.sdk)\" -gt 25 ] || { appops set " + pkg
+                        + " GET_USAGE_STATS allow; appops write-settings; }; }",
                 "appops set " + pkg + " REQUEST_INSTALL_PACKAGES allow",           // install updates
         };
     }

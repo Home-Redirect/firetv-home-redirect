@@ -16,6 +16,10 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.util.Log;
+import android.view.View;
+import android.view.ViewParent;
+import android.widget.Button;
+import android.widget.ScrollView;
 
 import java.io.BufferedReader;
 import java.io.InputStream;
@@ -46,6 +50,15 @@ final class Updates {
     private static final long REMIND_AFTER = 24 * 3600 * 1000L;
 
     private static final Pattern TAG = Pattern.compile("\"tag_name\"\\s*:\\s*\"v?([0-9][0-9.]*)\"");
+
+    // "What's new": the latest release's notes (its GitHub "body", markdown tidied into plain text)
+    // are kept with its version, shown in the update popup and once after updating to it.
+    private static final String KEY_NOTES = "update_notes";
+    private static final String KEY_NOTES_FOR = "update_notes_for";
+    private static final String KEY_SEEN = "whats_new_seen";        // the version that last opened
+    private static final Pattern BODY = Pattern.compile("\"body\"\\s*:\\s*\"");
+    private static final String BULLET = (char) 0x2022 + " ";
+    private static final String MORE = String.valueOf((char) 0x2026);
 
     static boolean enabled(Context c) { return Repair.setUp(c) && Prefs.get(c).getBoolean(KEY_CHECK, true); }
 
@@ -103,6 +116,9 @@ final class Updates {
                 Matcher m = TAG.matcher(b);
                 if (m.find()) {
                     e.putString(KEY_LATEST, m.group(1));
+                    String notes = tidy(jsonBody(b));
+                    if (notes != null) e.putString(KEY_NOTES, notes).putString(KEY_NOTES_FOR, m.group(1));
+                    else e.remove(KEY_NOTES).remove(KEY_NOTES_FOR);
                     ok = true;
                 }
             } else {
@@ -134,22 +150,178 @@ final class Updates {
      * corner notice won't appear again for a day.
      */
     static void prompt(final Activity a, final Runnable done) {
-        String latest = available(a);
+        final String latest = available(a);
         if (latest == null) { if (done != null) done.run(); return; }
         dismissed(a);
-        AlertDialog d = new AlertDialog.Builder(a, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        final String notes = longTest(notes(a, latest));
+        // Only the notes' first line (their summary) fits here; What's new shows them all.
+        AlertDialog.Builder b = new AlertDialog.Builder(a, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle("Home Redirect update")
                 .setMessage("Version " + latest + " is available (you have " + current(a) + ").\n\n"
+                        + (notes != null ? summary(notes) + "\n\n" : "")
                         + "Select Update, then Install. Your settings and permissions are kept.")
                 .setPositiveButton("Update", new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int w) { install(a); }
                 })
-                .setNegativeButton("Later", null)
-                .create();
+                .setNegativeButton("Later", null);
+        if (notes != null) b.setNeutralButton("What's new", new DialogInterface.OnClickListener() {
+            @Override public void onClick(DialogInterface d, int w) { showNotes(a, latest, notes, true); }
+        });
+        AlertDialog d = b.create();
         d.setOnDismissListener(new DialogInterface.OnDismissListener() {
             @Override public void onDismiss(DialogInterface x) { if (done != null) done.run(); }
         });
         d.show();
+        Button up = d.getButton(AlertDialog.BUTTON_POSITIVE);
+        if (up != null) up.requestFocus();
+    }
+
+    /** All the notes, scrollable with the remote; with Update and Later when it's an update. */
+    private static void showNotes(final Activity a, String version, String notes, boolean update) {
+        AlertDialog.Builder b = new AlertDialog.Builder(a, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("What's new in Home Redirect " + version)
+                .setMessage(notes);
+        if (update) {
+            b.setPositiveButton("Update", new DialogInterface.OnClickListener() {
+                @Override public void onClick(DialogInterface d, int w) { install(a); }
+            }).setNegativeButton("Later", null);
+        } else {
+            b.setPositiveButton("OK", null);
+        }
+        AlertDialog d = b.create();
+        d.show();
+        scrollable(d, false);
+    }
+
+    /** The notes' first paragraph, kept short. */
+    static String summary(String notes) {
+        int end = notes.indexOf("\n\n");
+        return shorten(end > 0 ? notes.substring(0, end) : notes, 200);
+    }
+
+    /** Test: setprop debug.homeredirect.whatsnew 2 makes the notes three times as long. */
+    private static String longTest(String notes) {
+        return notes != null && "2".equals(prop("debug.homeredirect.whatsnew"))
+                ? notes + "\n\n" + notes + "\n\n" + notes : notes;
+    }
+
+    /**
+     * Once after updating: the new version's notes, if the update check fetched them before the
+     * update. Not after a new install. True if it showed them.
+     * Test: "adb shell setprop debug.homeredirect.whatsnew 1" shows the stored notes at every opening.
+     */
+    static boolean whatsNew(Activity a) {
+        if (!Repair.setUp(a)) return false;
+        String cur = current(a);
+        SharedPreferences p = Prefs.get(a);
+        String seen = p.getString(KEY_SEEN, null);
+        boolean test = !prop("debug.homeredirect.whatsnew").isEmpty() && !"0".equals(prop("debug.homeredirect.whatsnew"));
+        if (cur.equals(seen) && !test) return false;
+        p.edit().putString(KEY_SEEN, cur).apply();
+        if (seen == null && !test) return false;        // a new install (or from a version before this)
+        String notes = longTest(test ? p.getString(KEY_NOTES, null) : notes(a, cur));
+        if (notes == null) return false;
+        showNotes(a, cur, notes, false);
+        Log.i(RedirectService.TAG, "showed what's new in " + cur);
+        return true;
+    }
+
+    /** The stored notes, if they're for that version. */
+    static String notes(Context c, String version) {
+        SharedPreferences p = Prefs.get(c);
+        return version != null && version.equals(p.getString(KEY_NOTES_FOR, null)) ? p.getString(KEY_NOTES, null) : null;
+    }
+
+    /** At most max characters, cut at the end of a line where possible. */
+    static String shorten(String s, int max) {
+        if (s.length() <= max) return s;
+        int cut = s.lastIndexOf('\n', max);
+        if (cut < max / 2) cut = s.lastIndexOf(". ", max) + 1;      // after a whole sentence
+        if (cut < max / 2) cut = s.lastIndexOf(' ', max);           // or at least a whole word
+        if (cut < max / 2) cut = max;
+        return s.substring(0, cut).trim() + "\n" + MORE;
+    }
+
+    /**
+     * A long message can't be scrolled with the remote, as nothing in it takes focus: let its
+     * scroll view take focus (Up/Down scroll it; past the end, focus moves on to the buttons).
+     * Left-aligned, for the bullet points. buttonFirst: start on the main button.
+     */
+    private static void scrollable(final AlertDialog d, final boolean buttonFirst) {
+        TvSetup.leftAlign(d);
+        View m = d.findViewById(android.R.id.message);
+        ViewParent v = m == null ? null : m.getParent();
+        while (v != null && !(v instanceof ScrollView)) v = v.getParent();
+        if (v == null) return;
+        final ScrollView sv = (ScrollView) v;
+        sv.setFocusable(true);
+        sv.post(new Runnable() { @Override public void run() {
+            Button b = d.getButton(AlertDialog.BUTTON_POSITIVE);
+            if (!buttonFirst && sv.canScrollVertically(1)) {
+                sv.requestFocus();
+                sv.scrollTo(0, 0);                      // taking focus can scroll it: start at the top
+            }
+            else if (b != null) b.requestFocus();
+        }});
+    }
+
+    /** The "body" string of GitHub's release JSON, unescaped, or null. */
+    static String jsonBody(CharSequence s) {
+        Matcher m = BODY.matcher(s);
+        if (!m.find()) return null;
+        StringBuilder out = new StringBuilder();
+        for (int i = m.end(); i < s.length(); i++) {
+            char ch = s.charAt(i);
+            if (ch == '"') return out.toString();
+            if (ch != '\\') { out.append(ch); continue; }
+            if (++i >= s.length()) break;
+            char esc = s.charAt(i);
+            if (esc == 'n') out.append('\n');
+            else if (esc == 't') out.append(' ');
+            else if (esc == 'r' || esc == 'b' || esc == 'f') { /* dropped */ }
+            else if (esc == 'u') {
+                if (i + 4 >= s.length()) return null;
+                try {
+                    out.append((char) Integer.parseInt(s.subSequence(i + 1, i + 5).toString(), 16));
+                } catch (NumberFormatException e) {
+                    return null;
+                }
+                i += 4;
+            } else out.append(esc);                     // quote, backslash, slash
+        }
+        return null;                                    // cut off: better nothing than half
+    }
+
+    /** Release notes' markdown as plain text: no headings marks, bold, code or link addresses. */
+    static String tidy(String md) {
+        if (md == null) return null;
+        StringBuilder out = new StringBuilder();
+        for (String line : md.split("\n")) {
+            String t = line.replaceAll("<!--.*?-->|<[^>]+>", "")
+                    .replaceAll("!\\[[^\\]]*\\]\\([^)]*\\)", "")
+                    .replaceAll("\\[([^\\]]*)\\]\\([^)]*\\)", "$1")
+                    .replace("**", "").replace("__", "").replace("`", "")
+                    .trim();
+            if (t.matches("[-*_]{3,}")) t = "";
+            else if (t.startsWith("#")) t = t.replaceFirst("^#+\\s*", "");
+            else if (t.startsWith("- ") || t.startsWith("* ") || t.startsWith("+ ")) t = BULLET + t.substring(2).trim();
+            out.append(t).append('\n');
+        }
+        String s = out.toString().replaceAll("\n{3,}", "\n\n").trim();
+        if (s.isEmpty()) return null;
+        return s.length() > 4000 ? shorten(s, 4000) : s;
+    }
+
+    /** A debug system property for tests, set with adb shell setprop. Gone at restart. */
+    static boolean testProp(String name) { return "1".equals(prop(name)); }
+
+    private static String prop(String name) {
+        try {
+            Class<?> sp = Class.forName("android.os.SystemProperties");
+            return String.valueOf(sp.getMethod("get", String.class).invoke(null, name));
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     /** Whether Home Redirect may install apps (always true before Android 8 / Fire OS 6). */

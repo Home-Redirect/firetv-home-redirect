@@ -35,6 +35,7 @@ public class Repair extends BroadcastReceiver {
         // After an update, a helper that's still running is the old one: swap it for the new one.
         if (Intent.ACTION_BOOT_COMPLETED.equals(i.getAction())) FastHome.ensure(c, "boot completed");
         else FastHome.refresh(c);
+        FireOs6.start(c, Intent.ACTION_BOOT_COMPLETED.equals(i.getAction()));   // Fire OS 6 only
     }
 
     static ComponentName mine(Context c) {
@@ -97,6 +98,10 @@ public class Repair extends BroadcastReceiver {
      * Returns true if it's on.
      */
     static boolean ensureServiceOn(Context c) {
+        if (testNoService()) {                     // acting as a TV that refuses the service
+            if (serviceOn(c)) set(c, mine(c), false);
+            return false;
+        }
         if (serviceOn(c)) return true;
         set(c, mine(c), true);
         return serviceOn(c);
@@ -107,6 +112,30 @@ public class Repair extends BroadcastReceiver {
         if (!Prefs.launcherFeatures(c)) return;
         ComponentName svc = Launchers.accessibilityService(c, Prefs.target(c));
         if (svc != null && !isOn(c, svc)) set(c, svc, true);
+    }
+
+    /**
+     * For testing self mode on a TV that allows the service: "adb shell setprop debug.homeredirect.noservice 1"
+     * makes the app act as if the service were refused (it switches it off and leaves it off). Gone at restart.
+     */
+    static boolean testNoService() {
+        try {
+            Class<?> sp = Class.forName("android.os.SystemProperties");
+            return "1".equals(sp.getMethod("get", String.class).invoke(null, "debug.homeredirect.noservice"));
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /**
+     * The TV won't run our accessibility service: set up (Auto-repair allowed), yet it isn't running and
+     * isn't in the list. Fire OS 14 TVs with Fire TV built in were seen refusing it by device admin policy
+     * (the setting reads null straight after we switch it on). FastHome then lets the helper open the
+     * launcher itself (self mode).
+     */
+    static boolean blocked(Context c) {
+        if (testNoService()) return true;
+        return allowed(c) && !RedirectService.accessibilityRunning() && !serviceOn(c);
     }
 
     static String join(List<String> list) {

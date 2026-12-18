@@ -55,6 +55,31 @@ final class FastHome {
     /** Keep my VPN on: the VPN app Home Redirect switches on after the helper starts (instead of always-on). */
     static final String KEY_KEEP_VPN = "keep_vpn", KEY_KEEP_VPN_ON = "keep_vpn_on";
     private static final long KEEP_EVERY = 120000;
+    /**
+     * After a restart, the helper's short VPN waits until Wi-Fi or Ethernet works (validated), for at most this
+     * long after boot. On Wi-Fi, starting it while the TV was still connecting made Amazon's home see no working
+     * network and open Fire TV's Network page (GreatestDonkiiy, reproduced on Arron's stick 13/12).
+     */
+    private static final long NET_WAIT_UNTIL = 180000;
+    private static boolean netWaitSaid;
+
+    /** A network other than a VPN that Android has checked reaches the internet. Not knowable: true. */
+    static boolean networkReady(Context c) {
+        try {
+            android.net.ConnectivityManager cm =
+                    (android.net.ConnectivityManager) c.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return true;
+            for (android.net.Network n : cm.getAllNetworks()) {
+                android.net.NetworkCapabilities nc = cm.getNetworkCapabilities(n);
+                if (nc != null && !nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)
+                        && nc.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)) return true;
+            }
+            return false;
+        } catch (Exception e) {
+            return true;
+        }
+    }
+
     /** Waits before each automatic restart after the helper stopped unexpectedly; then it gives up. */
     private static final long[] RETRY = {5000, 30000, 120000, 600000};
 
@@ -78,10 +103,53 @@ final class FastHome {
 
     static boolean running() { return connected; }
 
+    // ------------------------------------------------------------------ self mode
+
+    private static volatile OutputStream helperOut;     // the connection to the helper, while connected
+    private static volatile String selfSent;            // what we last told this helper: a launcher, "-", or null
+
+    /** The helper opens the launcher itself (Repair.blocked), so no accessibility service is needed. */
+    static boolean selfMode() {
+        String s = selfSent;
+        return connected && s != null && !s.equals("-");
+    }
+
+    /**
+     * Tells the helper whether to open the launcher itself (see homekeyd.c, Self mode): on TVs that refuse
+     * our accessibility service, Android freezes the app, so it can't answer HOME in time. Cheap: only sends
+     * when it changes. Any thread.
+     */
+    static void syncSelf(Context c) {
+        final Context a = c.getApplicationContext();
+        new Thread(new Runnable() { @Override public void run() {
+            OutputStream out = helperOut;
+            if (out == null || !connected || helperVersion < SELF_MODE) return;
+            String want = "-";
+            if (Prefs.instant(a) && Repair.blocked(a)) {
+                Intent i = Launchers.openIntent(a, Prefs.target(a));
+                if (i != null && i.getComponent() != null) want = i.getComponent().flattenToShortString();
+            }
+            synchronized (out) {
+                if (want.equals(selfSent)) return;
+                try {
+                    out.write(("SELF " + want + "\n").getBytes("UTF-8"));
+                    out.flush();
+                    selfSent = want;
+                    Log.i(TAG, want.equals("-") ? "instant Home: self mode off"
+                            : "instant Home: self mode on (the accessibility service isn't allowed to run), helper opens " + want);
+                    changed();
+                } catch (Exception e) {
+                    // the connection is ending; the next one asks again
+                }
+            }
+        }}, "HomeRedirectSelfMode").start();
+    }
+
     /** For Report a problem: how it's doing, and why it didn't start last time. */
     static String describe(Context c) {
         String r = remote, error = lastError;
-        if (connected) return "helper " + helperVersion + " running, remote " + (r == null ? "not known yet" : r);
+        if (connected) return "helper " + helperVersion + " running, remote " + (r == null ? "not known yet" : r)
+                + (selfMode() ? ", opens the launcher itself" : "");
         return (starting() ? "starting" : "helper not running") + " (" + state(c) + ")"
                 + (error == null ? "" : ", last try: " + error);
     }
@@ -312,6 +380,17 @@ final class FastHome {
                     continue;
                 }
                 lastBlocker = null;
+                if (SystemClock.elapsedRealtime() < NET_WAIT_UNTIL && !networkReady(c)) {
+                    if (!netWaitSaid) Log.i(TAG, String.format(java.util.Locale.US,
+                            "instant Home: waiting for the network before starting the helper, %.1f s after boot", sinceBoot()));
+                    netWaitSaid = true;
+                    idleLocked(1000);
+                    continue;
+                }
+                if (netWaitSaid) {
+                    netWaitSaid = false;
+                    Log.i(TAG, String.format(java.util.Locale.US, "instant Home: network ready, %.1f s after boot", sinceBoot()));
+                }
                 reason = why == null ? "check" : why;
                 starting = true;
             }
@@ -333,6 +412,7 @@ final class FastHome {
     private static volatile boolean replaceOld;         // the app was just updated
     private static volatile long swappingUntil;         // the helper is swapping itself for a new one
     private static final int SWAPS_ITSELF = 3;          // the first helper VERSION that knows UPDATE (2.1.1)
+    private static final int SELF_MODE = 6;             // the first that knows SELF
 
     /**
      * Once per process (so once after each update): ask the running helper to swap itself for ours.
@@ -370,6 +450,8 @@ final class FastHome {
             s.setTcpNoDelay(true);
             BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream(), "UTF-8"));
             OutputStream out = s.getOutputStream();
+            selfSent = null;
+            helperOut = out;
             String line;
             while ((line = in.readLine()) != null) {
                 if (line.startsWith("HELLO ")) {
@@ -383,6 +465,11 @@ final class FastHome {
                     try { version = Integer.parseInt(line.substring(6).trim()); } catch (NumberFormatException ignored) { }
                     helperVersion = version;
                     updateHelper(c, version, out);
+                    // Give the redirect service a moment to start (it may still be switching on after boot).
+                    final Context sc = c;
+                    new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+                        @Override public void run() { syncSelf(sc); }
+                    }, 4000);
                 } else if (line.equals("HOME")) {
                     // Answer first: the helper hands the press to Fire OS if we don't, or say NO.
                     // Paused (redirect off): always NO, so Home goes to Fire OS as usual.
@@ -416,6 +503,8 @@ final class FastHome {
             // the helper stopped, or we closed the connection
         } finally {
             try { s.close(); } catch (Exception ignored) { }
+            helperOut = null;
+            selfSent = null;
             socket = null;
             hadHello = connected;
             connected = false;
