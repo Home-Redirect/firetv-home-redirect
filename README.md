@@ -53,6 +53,7 @@ If you uninstall it with the redirect still on, the Instant Home helper notices 
 - Works with any launcher. Install the launchers you want (you can have several), then choose in Home Redirect which one the Home button opens. You can switch between them at any time. Home Redirect doesn't download or include any launchers.
 - Only the Home button is redirected. Fire TV Settings (from your launcher or the remote's Settings button) works as normal.
 - **Instant Home**: catches Home before Fire TV sees it, so your launcher opens straight away with no black screen. See [Instant Home](#instant-home).
+- **Switches the TV back to this box**: if the TV is showing another input when you press Home (a console, say), it switches to the Fire TV's input, by the same HDMI-CEC signal Amazon's own home screen sends. Fire TV itself sends it, so that one press goes through Fire TV with the short black screen instead of around it; the next press is instant again. See [Instant Home](#instant-home).
 - Holding Home still opens Fire TV's quick menu.
 - **Home sound** (off by default): plays the sound Amazon's home screen makes when you press Home, which is otherwise lost when Home goes to another launcher. It's played from Amazon's own app on your TV, or as Fire TV's standard click if that isn't there.
 - **Report a problem:** shows your Fire TV model, Fire OS version, setup and Home Redirect's latest messages on one screen, so you can send a photo of it without needing a computer. Nothing is sent by itself, and it leaves out your TV's address and the names of your other apps.
@@ -135,6 +136,7 @@ Pressing Home opens your launcher straight away, with no black screen, once **in
 Instant Home is part of the redirect and on by default. Home Redirect runs a small helper on the TV that takes the remote's button presses before Fire TV does and passes every one on unchanged, except Home:
 
 - **Press Home:** Home Redirect opens your launcher straight away. Fire TV never sees the press, so there's no black screen and no Amazon home.
+- **Press Home while the TV is on another input** (a console, say), **or with your launcher already in front:** the press goes on to Fire TV, which makes the TV switch to the Fire TV's input (HDMI-CEC). Your launcher still opens, with the short black screen; the next press is instant again. A TV that tells the HDMI chain when you switch inputs also gets the press itself, whatever's on screen. So if Home didn't bring the TV over, press it once more.
 - **Hold Home:** the press goes on to Fire TV, so the quick menu opens as before.
 
 **Set up on this TV** starts it for you. If you set up with a computer, select **Instant Home** (it says **Set up**) in Home Redirect: it asks the same two questions as Set up on this TV, once. Only the TV's ADB can run the helper, so ADB debugging has to stay on.

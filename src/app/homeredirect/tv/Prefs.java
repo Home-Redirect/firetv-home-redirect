@@ -6,6 +6,7 @@ import android.content.SharedPreferences;
 /** Small wrapper around the app's settings. */
 final class Prefs {
     private static final String FILE = "settings";
+    private static final String CEC_FILE = "cec";       // the TV's HDMI-CEC state, kept between runs of the service
     static final String KEY_TARGET = "target_package";
     static final String KEY_ENABLED = "enabled";
     static final String KEY_INSTANT = "instant_home";                  // Instant Home, while the redirect is on
@@ -17,6 +18,11 @@ final class Prefs {
 
     static SharedPreferences get(Context c) {
         return c.getSharedPreferences(FILE, Context.MODE_PRIVATE);
+    }
+
+    /** Not a setting: what the TV is showing over HDMI-CEC, and this box's address on the chain. */
+    static SharedPreferences cec(Context c) {
+        return c.getSharedPreferences(CEC_FILE, Context.MODE_PRIVATE);
     }
 
     static String target(Context c) { return get(c).getString(KEY_TARGET, null); }
