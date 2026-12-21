@@ -409,6 +409,24 @@ public class SettingsActivity extends Activity {
             }});
         }
 
+        // For TVs that don't say when their input changes. Without Instant Home every press goes
+        // through Fire OS, which switches the TV anyway, so there's nothing to choose.
+        if (setUp) {
+            final boolean twice = Prefs.homeTwice(this);
+            if (!instantOn) disabledRow("twice", "Input switch fix", "Off");
+            else toggle("twice", "Input switch fix", twice ? "On" : "Off", new Runnable() { public void run() {
+                Prefs.get(SettingsActivity.this).edit().putBoolean(Prefs.KEY_TWICE, !twice).apply();
+                build();
+                if (!twice) TvSetup.dialog(SettingsActivity.this, "Input switch fix",
+                        "For TVs that stay on another input, such as a games console, when you press Home. "
+                                + "Some TVs don't tell your Fire TV when the input changes.\n\n"
+                                + "With this on, press Home a second time to bring the TV back. HDMI-CEC must be "
+                                + "turned on in your TV's settings.\n\n"
+                                + "You'll also see a short black screen if you press Home while already in your launcher.",
+                        null, null);
+            }});
+        }
+
         // A waiting update stays here, where it can't be missed; the update settings have a page.
         final String update = Updates.available(this);
         if (update != null && Updates.enabled(this)) {

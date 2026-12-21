@@ -159,6 +159,8 @@ public class RedirectService extends AccessibilityService
         registerReceiver(screenChanged, sf);
         android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);
         screenOn = pm == null || pm.isInteractive();
+        otherInput = Prefs.cec(this).getBoolean(CEC_OTHER, false);
+        ourAddress = Prefs.cec(this).getString(CEC_OURS, null);
         reload();
         startLogWatcher();
         Log.i(TAG, "running; launcher=" + target + " built-in homes=" + stockHomes.keySet()
@@ -167,6 +169,34 @@ public class RedirectService extends AccessibilityService
         FastHome.syncSelf(this);                    // running after all: the app opens the launcher again
         FastHome.changed();
         if (justBooted()) main.postDelayed(startupCheck, 500);
+        learnOurAddress();
+    }
+
+    /**
+     * Our physical address on the HDMI chain, from what Fire OS has already said on it: it
+     * announces the address whenever this box joins the CEC chain (a restart, an HDMI change),
+     * and on every Home it handles itself. The backlog is read once at start-up, because the
+     * lines don't repeat while Instant Home takes every press, and without the address the
+     * lines of the other devices can't be told apart from ours (see tvMessage).
+     */
+    private void learnOurAddress() {
+        if (ourAddress != null) return;
+        new Thread(new Runnable() { @Override public void run() {
+            try {
+                Process p = new ProcessBuilder("logcat", "-d", "-s", "HDMI:D")
+                        .redirectErrorStream(true).start();
+                BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()));
+                for (String line; (line = r.readLine()) != null; ) {
+                    if (line.contains("[S]:<Active Source>") || line.contains("[S]:<Report Physical Address>")) {
+                        cecUs(line);            // the last one counts
+                    }
+                }
+                p.destroy();
+                if (ourAddress != null) Log.i(TAG, "our HDMI address from the log: " + ourAddress);
+            } catch (Exception e) {
+                Log.w(TAG, "couldn't read the HDMI log for our address", e);
+            }
+        }}, "HomeRedirectCec").start();
     }
 
     private static boolean justBooted() {
@@ -233,6 +263,19 @@ public class RedirectService extends AccessibilityService
      */
     private volatile boolean tvOff;
 
+    /**
+     * The TV is on, but showing another input. Also from the HDMI-CEC lines: the devices on the
+     * HDMI chain say when the TV's source changes, and Fire OS speaks for us when it handles a
+     * Home itself. A Home press is then handed to Fire OS, whose own handling makes the TV
+     * switch back to this box (see takeHomeFromHelper). Kept between runs of the service, so a
+     * restart (and so of the log watcher that reads the lines) doesn't lose it: the lines only
+     * come when something changes, and while Instant Home takes every press, nothing changes.
+     */
+    private volatile boolean otherInput;
+    /** This box's physical address on the HDMI chain ("30:00" = HDMI 3.0.0.0), from the CEC lines. */
+    private volatile String ourAddress;
+    private static final String CEC_OTHER = "other_input", CEC_OURS = "our_address";
+
     private void tvMessage(String line) {
         // The TV (CEC address 0) reports its power: 00 on, 01 standby, 02 turning on, 03 turning off.
         boolean tvSaysOff = line.matches(".*\\[R\\]:<Report Power Status> 0.:90:0[13].*");
@@ -245,7 +288,55 @@ public class RedirectService extends AccessibilityService
             if (tvOff) Log.i(TAG, "TV is on again");
             tvOff = false;
         }
+        // Whose picture the TV is showing. Fire OS speaks for us ([S]: our <Active Source> when it
+        // handles a Home itself, and <Report Physical Address> whenever this box joins the CEC
+        // chain); the other devices speak up when they take over, or when the TV switches input
+        // (<Routing Change> ends with the address it switched to, <Set Stream Path> names the device
+        // it's asking for). The bytes after the opcode are the physical address: the HDMI port a
+        // device is plugged into ("30:00" = HDMI 3.0.0.0). That a Home press while the TV shows
+        // another input should go to Fire OS (so the TV switches back) is decided in
+        // takeHomeFromHelper.
+        if (line.contains("[S]:<Active Source>")) {
+            cecUs(line);
+            cecOther(false);
+        } else if (line.contains("[S]:<Report Physical Address>")) {
+            cecUs(line);
+        } else if (line.contains("[R]:<Active Source>") || line.contains("[R]:<Set Stream Path>")
+                || line.contains("[R]:<Routing Change>")) {
+            String a = cecAddress(line, line.contains("<Routing Change>") ? 4 : 2);
+            if (a != null && ourAddress != null) cecOther(!a.equals(ourAddress));
+        }
     }
+
+    /** Reads the physical address at the end of a CEC line. fromByte is where it starts in the
+     *  hex blob: 2 ("BF:82:30:00") for <Active Source> and friends, 4 for <Routing Change>, whose
+     *  blob ends with the address switched to ("00:80:00:00:10:00"). Null if there isn't one. */
+    private static String cecAddress(String line, int fromByte) {
+        int space = line.lastIndexOf(' ');
+        if (space < 0) return null;
+        String[] hex = line.substring(space + 1).split(":");
+        return hex.length < fromByte + 2 ? null : hex[fromByte] + ":" + hex[fromByte + 1];
+    }
+
+    /** Remembers the physical address Fire OS announced for this box. */
+    private void cecUs(String line) {
+        String a = cecAddress(line, 2);
+        if (a == null || a.equals(ourAddress)) return;
+        ourAddress = a;
+        cecSave(CEC_OURS, a);
+        Log.i(TAG, "our HDMI address: " + a);
+    }
+
+    /** Notes whose picture the TV is showing: another input (true) or this box (false). */
+    private void cecOther(boolean other) {
+        if (other == otherInput) return;
+        otherInput = other;
+        cecSave(CEC_OTHER, other);
+        Log.i(TAG, other ? "the TV is now showing another input" : "the TV is showing this box again");
+    }
+
+    private void cecSave(String key, String value) { Prefs.cec(this).edit().putString(key, value).apply(); }
+    private void cecSave(String key, boolean value) { Prefs.cec(this).edit().putBoolean(key, value).apply(); }
 
     private final BroadcastReceiver screenChanged = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
@@ -540,7 +631,9 @@ public class RedirectService extends AccessibilityService
      * home screen isn't coming: just open the launcher. Called on FastHome's thread; false means
      * the helper should hand the press to Fire OS after all (redirect off, or no launcher).
      */
-    static boolean takeHomeFromHelper() {
+    static boolean takeHomeFromHelper() { return takeHome(false); }
+
+    private static boolean takeHome(boolean button) {
         final RedirectService s = running;
         if (s == null || !s.usable) return false;
         if (!s.screenOn || s.tvOff) {
@@ -550,6 +643,21 @@ public class RedirectService extends AccessibilityService
             s.tvOff = false;
             Log.i(TAG, s.screenOn ? "Home while the TV is off: letting Fire OS turn it on"
                     : "Home while asleep: letting Fire OS wake the stick and TV");
+            return false;
+        }
+        if (s.otherInput && !button) {
+            // The TV is showing another input (a console, say). Only Fire OS's own Home brings it
+            // back to this box (HDMI-CEC <Active Source>), so let it have this one; the redirect
+            // then takes its home screen to the launcher. Not for an app button: Fire OS would open
+            // that button's own app.
+            s.cecOther(false);
+            Log.i(TAG, "Home with the TV on another input: letting Fire OS switch it back");
+            return false;
+        }
+        if (!button && Prefs.homeTwice(s) && s.target != null && s.target.equals(s.topAppPackage())) {
+            // Some TVs never announce that their input changed. With this switched on, Home with the
+            // launcher already in front (the second press) always goes to Fire OS, as above.
+            Log.i(TAG, "Home with the launcher already in front: letting Fire OS switch the TV's input");
             return false;
         }
         s.main.post(new Runnable() { @Override public void run() { s.openFromHelper(); } });
@@ -572,7 +680,7 @@ public class RedirectService extends AccessibilityService
         if (s == null || !s.usable) return false;
         final String choice = Buttons.choice(s, code);
         if (choice == null) return false;
-        if (Buttons.LAUNCHER.equals(choice)) return takeHomeFromHelper();
+        if (Buttons.LAUNCHER.equals(choice)) return takeHome(true);
         // The screensaver (see below): Ambient, or else Android's "start it now" screen (SystemUI's
         // Somnambulator), which any app may open, with no animation.
         final boolean dream = Buttons.SCREENSAVER.equals(choice);
